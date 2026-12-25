@@ -179,7 +179,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         (v) => s.markup = v!,
                         max: 500,
                         helper:
-                            'Aplicado ao custo quando você cadastra um item.',
+                            'É o padrão. Dá para mudar em cada item, por porcentagem ou preço.',
                       ),
                       _number(
                         'Acréscimo no débito (%)',

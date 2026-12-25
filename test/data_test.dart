@@ -216,7 +216,7 @@ void main() {
     q.otherCostsCents = 5000;
     expect(q.marginCents, 345250 - 50 * 600 - 5000);
     expect(q.materialsWithoutCost, 16);
-    expect(s.suggestedPrice(1000), 1200);
+    expect(Settings.withRate(1000, s.markup), 1200);
     expect(s.creditNet(100000), isNull);
     s.realCreditFee = 10;
     expect(s.creditNet(100000), 95400);

@@ -61,6 +61,53 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('preço do material sai pela porcentagem ou digitado direto', (
+    t,
+  ) async {
+    await phone(t);
+    final data = await openApp(t, sample());
+    data.settings.markup = 20;
+    await openTab(t, 'Orçamento');
+    Finder field(String k) => find.byKey(ValueKey('item-$k'));
+    String text(String k) => t.widget<TextFormField>(field(k)).controller!.text;
+    Future<void> type(String k, String v) async {
+      await t.enterText(field(k), v);
+      await t.pumpAndSettle();
+    }
+
+    await tapKey(t, 'add-material');
+    expect(text('percent'), '20', reason: 'começa no padrão dos Ajustes');
+    await type('name', 'Disjuntor 40 A');
+    await type('cost', '100');
+    expect(text('price'), '120,00');
+    await type('percent', '35');
+    expect(text('price'), '135,00');
+    await type('cost', '200');
+    expect(text('price'), '270,00', reason: 'mantém a porcentagem do item');
+    await type('price', '250');
+    expect(text('percent'), '25');
+    await type('cost', '210');
+    expect(text('price'), '250', reason: 'preço digitado não muda sozinho');
+    expect(text('percent'), '19');
+    await type('price', '150');
+    expect(text('percent'), '-28,6');
+    expect(find.textContaining('abaixo do que você paga'), findsOneWidget);
+    await type('percent', 'abc');
+    await tapKey(t, 'item-save');
+    expect(find.text('Confira.'), findsOneWidget);
+    await type('percent', '10');
+    await tapKey(t, 'item-save');
+    final line = data.quote.lines.single;
+    expect((line.costCents, line.priceCents), (21000, 23100));
+    expect(data.items.single.priceCents, 23100);
+
+    await tapKey(t, 'line-${line.id}');
+    expect(text('percent'), '10', reason: 'reabre com a porcentagem do item');
+    await tapText(t, ItemKind.service.label);
+    expect(field('percent'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('cliente muda de situação e continua salvo', (t) async {
     await phone(t);
     final store = MemoryStore();

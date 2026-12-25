@@ -306,8 +306,6 @@ class Settings {
   double? realCreditFee;
 
   Settings();
-  int suggestedPrice(int costCents) =>
-      (costCents * (1 + markup / 100) + 1e-6).round();
   static int withRate(int cents, double percent) =>
       (cents * (1 + percent / 100) + 1e-6).round();
   int debitTotal(int cents) => withRate(cents, debit);
