@@ -2,48 +2,53 @@
 
 Aplicativo em Flutter para Android e navegador local da **MS Elétrica & Tech**. Reúne o dimensionamento preliminar de circuitos, a montagem visual do quadro de distribuição, a conferência de Wallbox e os orçamentos em PDF.
 
-**Versão 1.9.0 de teste** · Idioma português do Brasil · Valores em reais
+**Versão 2.0.0** · Idioma português do Brasil · Valores em reais
 
-[Baixar o APK de teste para Android](https://github.com/mbraga23/App-MS-Eletrica/releases/download/v1.9.0-teste/EletroDimensiona-1.9.0-teste.apk) · [Notas da versão](https://github.com/mbraga23/App-MS-Eletrica/releases/tag/v1.9.0-teste)
+| Início | Clientes | Orçamento | Wallbox | QDC |
+| --- | --- | --- | --- | --- |
+| ![Início](docs/inicio.png) | ![Clientes](docs/clientes.png) | ![Orçamento](docs/proposta.png) | ![Wallbox](docs/wallbox.png) | ![QDC](docs/qdc.png) |
 
-Abra o link pelo celular Android e confirme que o pacote se chama **EletroDimensiona MS**. Ele pode ser instalado ao lado do EletroDimensiona original. O APK funciona offline e requer Android 7 ou posterior.
+As telas acima usam dados de demonstração.
 
-| Dimensionamento | Montagem do QDC | Vistoria de Wallbox | Orçamento |
-| --- | --- | --- | --- |
-| ![Dimensionador](docs/inicio.png) | ![Montador de QDC](docs/qdc.png) | ![Wallbox](docs/wallbox.png) | ![Proposta com preço pendente](docs/proposta.png) |
+## Como funciona
 
-## Comece por aqui
+- **Clientes:** cadastro com situação (Primeiro contato, Só fiz orçamento, Falta fechar, Fechado, Concluído, Não fechou), busca e histórico.
+- **Orçamento:** começa vazio. Cada item é lançado por quem usa e pode ficar guardado em **Meus itens**. Separa material de mão de obra, calcula Pix, débito e parcelas e mostra custo e sobra só na tela, nunca no PDF. Materiais do dimensionamento ou do quadro só entram quando a pessoa pede, e sem preço.
+- **Wallbox:** conferência do circuito com as tabelas 36, 37, 40 e 42 da NBR 5410, itens de campo, ensaios e fotos. O que não foi medido sai como “não realizado”. Não é laudo.
+- **Dimensionador e QDC:** continuam onde a pessoa parou.
+- **Ajustes:** dados da empresa, taxas, condições e **backup**.
 
-1. Abra **Cliente** e informe os dados da obra.
-2. Para uma instalação convencional, revise os circuitos de exemplo em **Dimensionador** e ajuste o desenho na aba **QDC**. O editor permite mover dispositivos, lançar fios e modificar origem, destino e metragem.
-3. Para uma recarga veicular, toque em **Wallbox** no topo. Registre modelo, alimentação e dados do cabo, confira os alertas e percorra a lista de vistoria. Use **Exportar vistoria em PDF** para guardar a ficha, mesmo com pendências.
-4. Toque em **Orçar instalação de Wallbox**. O serviço entra uma vez, com o preço em aberto. O modo **Só itens manuais** deixa os materiais automáticos de fora, preservando o dimensionamento e o quadro. Outros itens manuais já cadastrados permanecem na lista.
-5. Em **Orçamento**, edite o serviço, inclua materiais e mão de obra e informe os preços. Em **Dados do orçamento**, revise o nome da proposta, o contato, a validade, as condições e o prazo. Use **Exportar PDF**. No Android, escolha salvar, imprimir ou compartilhar. No navegador, o PDF é baixado.
-6. A aba **Guia 25** traz situações de campo para consulta. O menu superior contém a apostila e as verificações.
+### Onde ficam os dados
 
-### Antes de entregar ao cliente
+Tudo é salvo sozinho **no próprio aparelho**: arquivos do app no Android, IndexedDB no navegador. Celular e computador não se sincronizam; para levar de um para o outro, use o backup em Ajustes. Desinstalar o app ou limpar os dados do navegador apaga tudo, então guarde backups fora do aparelho. O arquivo de backup contém dados de clientes: não o coloque neste repositório.
 
-- A tela inicial traz um exemplo residencial. Remova ou substitua as cargas, o desenho e os itens de exemplo antes de usar em uma obra.
-- Preços e quantidades pendentes são sinalizados. Confira se os itens automáticos do quadro e dos circuitos representam as mesmas peças antes de optar pela soma das fontes.
-- O orçamento comercial e a ficha de vistoria são PDFs independentes. A ficha contém observações técnicas que podem ser internas.
-- O projeto fica **em memória durante a sessão**. Exporte os PDFs antes de fechar, recarregar ou trocar de cliente. Os dados de uma sessão anterior não são recuperados. Abrir o aplicativo de novo começa um projeto de exemplo.
-- A nova versão Android usa o identificador `br.com.mseletrica.eletrodimensiona.local` para funcionar ao lado da versão anterior. Os dados de outros aplicativos não são importados.
+Esta versão usa o identificador `br.com.mseletrica.eletrodimensiona2`, o nome **EletroDimensiona 2** e a porta 28418, para conviver com a versão anterior.
 
 ## Executar no computador
 
 Ambiente testado com Flutter 3.44.4, Dart 3.12.2 e Node.js 24. Para compilar o aplicativo Android, instale também o SDK Android e o JDK compatível com o Gradle do projeto.
 
 ```sh
-git clone https://github.com/mbraga23/App-MS-Eletrica.git
-cd App-MS-Eletrica
+git clone https://github.com/mbraga23/App-MS-Eletrica-Claude.git
+cd App-MS-Eletrica-Claude
 flutter pub get
 flutter build web --release --no-web-resources-cdn
 node servidor.mjs
 ```
 
-Abra [o app local](http://127.0.0.1:4179/). No Windows, também é possível abrir **Abrir EletroDimensiona.cmd**. O atalho compila a versão web se ela ainda não existir. Depois de alterar o código, execute a compilação novamente.
+Abra [o app local](http://127.0.0.1:28418/). No Windows, também é possível abrir **Abrir EletroDimensiona.cmd**. O atalho compila a versão web se ela ainda não existir. Depois de alterar o código, execute a compilação novamente.
 
 O servidor atende apenas ao computador local. A compilação inicial pode baixar dependências. Depois dela, o servidor entrega os arquivos, as fontes e o mecanismo de renderização da própria máquina. A consulta de referências externas exige internet.
+
+### Percentuais da empresa
+
+O acréscimo sobre o material e a estimativa de deslocamento não ficam no código. O acréscimo pode ser preenchido em **Ajustes**. Para que já venham preenchidos na compilação, crie `config.local.json` na raiz do projeto; esse arquivo é ignorado pelo Git:
+
+```json
+{"MS_MARKUP": 0, "MS_TRAVEL": 0}
+```
+
+O atalho do Windows e `tool/android.ps1` usam o arquivo quando ele existe. Em outros casos, acrescente `--dart-define-from-file=config.local.json` ao comando de compilação.
 
 ## Android
 
@@ -60,7 +65,7 @@ Em pastas do Windows que contêm o caractere `&`, os scripts do Gradle podem int
 .\tool\android.ps1
 ```
 
-O script compila em uma pasta temporária e copia o APK para `output/EletroDimensiona-1.9.0-teste.apk`. A saída mostra o diretório temporário utilizado.
+O script compila em uma pasta temporária e copia o APK para `output/EletroDimensiona-2.0.0.apk`. A saída mostra o diretório temporário utilizado.
 
 ## Verificação
 
@@ -69,7 +74,7 @@ flutter analyze
 flutter test
 ```
 
-Os testes incluem edição de circuitos, proteção, capacidade dos trilhos, desenho e conexão de fios, dados do cliente, conciliação de materiais, valores decimais, paginação dos PDFs, campos inválidos e navegação entre a vistoria e a proposta. Os documentos sintéticos gerados pelos testes ficam em `output/pdf/`.
+Os testes incluem edição de circuitos, proteção, capacidade dos trilhos, desenho e conexão de fios, gravação e recuperação dos dados, backup, tabelas da norma, valores decimais, PDFs, campos inválidos e navegação entre as guias. Os documentos sintéticos gerados pelos testes ficam em `output/pdf/`.
 
 ## Escopo técnico
 
@@ -89,11 +94,14 @@ O guia de instalações elétricas da Schneider Electric descreve [recarga de ve
 | `lib/qdc/` | Editor visual, peças, fios e trilhos |
 | `lib/wallbox/` | Entradas, verificações e ficha de campo |
 | `lib/client/`, `lib/budget/` | Cadastro, itens e proposta |
+| `lib/data/` | Modelos, gravação no aparelho e backup |
+| `lib/norm/` | Tabelas da NBR 5410 e queda de tensão |
+| `lib/ui/`, `lib/settings/` | Visual e ajustes |
 | `lib/export/` | Fontes incorporadas e saída dos PDFs |
 | `lib/guide/` | Guia de consulta |
 | `test/` | Testes automatizados |
 
-As fontes Roboto são distribuídas com a [licença incluída](fonts/roboto_license.txt). Os documentos de atendimento, chaves, configurações locais, caches e arquivos de compilação ficam fora do controle de versão.
+As fontes Roboto e Chakra Petch são distribuídas com as licenças incluídas ([Roboto](fonts/roboto_license.txt), [Chakra Petch](fonts/chakrapetch-OFL.txt)). Os documentos de atendimento, chaves, configurações locais, caches e arquivos de compilação ficam fora do controle de versão.
 
 
 A versão web inclui [Noto Sans](web/fallback/notosans/OFL.txt) e [Noto Sans Symbols](web/fallback/notosanssymbols/OFL.txt) para exibir caracteres adicionais sem buscar fontes da internet.

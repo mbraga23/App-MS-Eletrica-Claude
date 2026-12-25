@@ -9,12 +9,10 @@ class QdcPart {
     required this.category,
     required this.description,
     required this.unit,
-    required this.defaultPrice,
     required this.icon,
     required this.color,
   });
   final String id, name, category, description, unit;
-  final double defaultPrice;
   final IconData icon;
   final Color color;
 }
@@ -43,6 +41,9 @@ const railUsableWidth = railModules * moduleWidth;
 
 int partPoles(QdcPart part) =>
     int.tryParse(RegExp(r'(\d)p').firstMatch(part.id)?.group(1) ?? '') ?? 1;
+
+/// Letra da curva de disparo do disjuntor (B ou C).
+String partCurve(QdcPart part) => part.id.endsWith('-b') ? 'B' : 'C';
 
 DeviceKind? kindForPart(QdcPart part) {
   if (part.id.startsWith('dj-')) return DeviceKind.breaker;
@@ -253,6 +254,122 @@ class QdcDesign extends ChangeNotifier {
     if (_history.length > 40) _history.removeAt(0);
   }
 
+  /// Refaz o quadro com estes circuitos. O desenho anterior vai para Desfazer.
+  void rebuild(List<String> circuitNames) {
+    if (_devices.isNotEmpty) _remember();
+    _devices.clear();
+    _wires.clear();
+    _dragSnapshot = null;
+    initialized = false;
+    seed(circuitNames);
+    notifyListeners();
+  }
+
+  /// Troca o modelo sem criar um passo a mais no Desfazer.
+  void setPart(String id, QdcPart part) {
+    if (device(id) == null) return;
+    final history = List.of(_history);
+    replaceDevice(id, part);
+    _history
+      ..clear()
+      ..addAll(history);
+    notifyListeners();
+  }
+
+  Map<String, dynamic> toJson() => {
+    'serial': _serial,
+    'devices': [
+      for (final d in _devices)
+        {
+          'id': d.id,
+          'kind': d.kind.name,
+          'x': d.position.dx,
+          'y': d.position.dy,
+          'label': d.label,
+          'poles': d.poles,
+          'rating': d.rating,
+          'part': d.partId,
+        },
+    ],
+    'wires': [
+      for (final w in _wires)
+        {
+          'id': w.id,
+          'from': _portJson(w.from),
+          'to': _portJson(w.to),
+          'color': w.color.toARGB32(),
+          'via': [
+            for (final p in w.via) [p.dx, p.dy],
+          ],
+          'length': w.lengthMeters,
+          'section': w.section,
+        },
+    ],
+  };
+
+  static Object _portJson(PortRef p) => p.isFree
+      ? [p.freePosition!.dx, p.freePosition!.dy]
+      : {'device': p.deviceId, 'index': p.index};
+  static Offset _offset(Object? v) =>
+      Offset(((v as List)[0] as num).toDouble(), (v[1] as num).toDouble());
+  static PortRef _port(Object? v) => v is List
+      ? PortRef.free(_offset(v))
+      : PortRef((v as Map)['device'] as String, v['index'] as int);
+
+  /// Recupera o desenho salvo. Se algo não bater, começa vazio.
+  void restore(Map<String, dynamic> m) {
+    final devices = <QdcDevice>[];
+    final wires = <WireData>[];
+    try {
+      for (final d in (m['devices'] as List?) ?? const []) {
+        devices.add(
+          QdcDevice(
+            id: d['id'] as String,
+            kind: DeviceKind.values.byName(d['kind'] as String),
+            position: Offset(
+              (d['x'] as num).toDouble(),
+              (d['y'] as num).toDouble(),
+            ),
+            label: d['label'] as String,
+            poles: d['poles'] as int,
+            rating: d['rating'] as String,
+            partId: d['part'] as String?,
+          ),
+        );
+      }
+      for (final w in (m['wires'] as List?) ?? const []) {
+        wires.add(
+          WireData(
+            id: w['id'] as String,
+            from: _port(w['from']),
+            to: _port(w['to']),
+            color: Color(w['color'] as int),
+            via: [for (final p in w['via'] as List) _offset(p)],
+            lengthMeters: (w['length'] as num).toDouble(),
+            section: (w['section'] as num).toDouble(),
+          ),
+        );
+      }
+    } catch (_) {
+      devices.clear();
+      wires.clear();
+    }
+    _history.clear();
+    _dragSnapshot = null;
+    _devices
+      ..clear()
+      ..addAll(devices);
+    _wires
+      ..clear()
+      ..addAll(wires.where((w) => port(w.from) != null && port(w.to) != null));
+    _serial = math.max(
+      m['serial'] is int ? m['serial'] as int : 0,
+      _wires.length,
+    );
+    initialized = _devices.isNotEmpty;
+    notifyListeners();
+  }
+
   void seed(List<String> circuitNames) {
     if (initialized) return;
     initialized = true;
@@ -458,7 +575,7 @@ class QdcDesign extends ChangeNotifier {
           : rating == null
           ? ''
           : kind == DeviceKind.breaker
-          ? 'C$rating'
+          ? '${partCurve(part)}$rating'
           : '$rating A',
       partId: part.id,
     );
@@ -666,7 +783,7 @@ class QdcDesign extends ChangeNotifier {
     poles: partPoles(part),
     partId: part.id,
     rating: kindForPart(part) == DeviceKind.breaker
-        ? 'C${RegExp(r'(\d+)\s*A').firstMatch(part.name)?.group(1) ?? ''}'
+        ? '${partCurve(part)}${RegExp(r'(\d+)\s*A').firstMatch(part.name)?.group(1) ?? ''}'
         : kindForPart(part) == DeviceKind.idr
         ? '${RegExp(r'(\d+)\s*A').firstMatch(part.name)?.group(1) ?? ''} A'
         : old.rating,

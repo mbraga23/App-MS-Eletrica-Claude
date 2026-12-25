@@ -5,6 +5,7 @@ import 'models.dart';
 import 'painter.dart';
 import 'dialogs.dart';
 import 'wire_form.dart';
+import '../ui/tech.dart';
 
 enum EditorMode { move, wire, route, navigate }
 
@@ -454,9 +455,9 @@ class _QdcEditorState extends State<QdcEditor> {
               : _mode == EditorMode.route
               ? 'Toque em um fio; arraste os pontos brancos ou um trecho para criar uma curva. As pontas também podem ser movidas.'
               : _mode == EditorMode.move
-              ? 'Arraste uma peça. Toque para selecionar e enviar ao orçamento.'
+              ? 'Arraste uma peça. Toque para selecionar.'
               : 'Amplie com dois dedos e arraste para navegar.',
-          style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          style: const TextStyle(fontSize: 12, color: muted),
         ),
         const SizedBox(height: 10),
         if (_from != null && _mode == EditorMode.wire)
@@ -633,7 +634,7 @@ class _QdcEditorState extends State<QdcEditor> {
             padding: const EdgeInsets.all(10),
             margin: const EdgeInsets.only(bottom: 10),
             decoration: BoxDecoration(
-              color: const Color(0xFFEDF3FF),
+              color: panelHigh,
               borderRadius: BorderRadius.circular(10),
             ),
             child: Column(
@@ -663,7 +664,7 @@ class _QdcEditorState extends State<QdcEditor> {
                       TextButton.icon(
                         onPressed: () => _budget(part),
                         icon: const Icon(Icons.playlist_add),
-                        label: const Text('Ver orçamento'),
+                        label: const Text('Ir para o orçamento'),
                       ),
                     TextButton.icon(
                       onPressed: () {
@@ -734,15 +735,17 @@ class _QdcEditorState extends State<QdcEditor> {
               if (filter != null) setState(() => _partFilter = filter);
             },
           ),
+          const SizedBox(height: 10),
           FilterChip(
             key: const ValueKey('qdc-only-installed'),
             label: const Text('Somente peças já no quadro'),
             selected: _onlyInstalled,
             onSelected: (value) => setState(() => _onlyInstalled = value),
           ),
+          const SizedBox(height: 8),
           const Text(
-            'Toque para inserir. Os materiais e preços continuam no orçamento.',
-            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+            'Toque para inserir. Preço e quantidade de compra ficam no orçamento.',
+            style: TextStyle(fontSize: 12, color: muted),
           ),
           const SizedBox(height: 10),
           SizedBox(
@@ -780,15 +783,12 @@ class _QdcEditorState extends State<QdcEditor> {
             child: Text(
               'Atenção: ligação N–PE desenhada. No TN-S, N e PE permanecem separados. '
               'Após separar PEN em N e PE, não os reúna. O desenho não aprova esta ligação.',
-              style: TextStyle(
-                color: Color(0xFF9A3412),
-                fontWeight: FontWeight.w700,
-              ),
+              style: TextStyle(color: yellow, fontWeight: FontWeight.w700),
             ),
           ),
         const Text(
           'Estudo visual editável. A montagem não verifica as ligações elétricas automaticamente.',
-          style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+          style: TextStyle(fontSize: 11, color: muted),
         ),
       ],
     );
@@ -843,7 +843,7 @@ class _QdcEditorState extends State<QdcEditor> {
                 ),
                 const Text(
                   '+ Inserir',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF1769E0)),
+                  style: TextStyle(fontSize: 11, color: blue),
                 ),
               ],
             ),

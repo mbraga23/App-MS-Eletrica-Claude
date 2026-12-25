@@ -1,693 +1,698 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import '../export/download.dart';
 import 'package:flutter/services.dart';
-import 'package:printing/printing.dart';
-import '../qdc/models.dart';
+import '../client/page.dart';
+import '../data/app_data.dart';
+import '../data/models.dart';
+import '../export/preview.dart';
+import '../ui/tech.dart';
+import 'item_form.dart';
+import 'items_page.dart';
 import 'models.dart';
 import 'pdf_export.dart';
 
 class BudgetPage extends StatefulWidget {
   const BudgetPage({
     super.key,
-    required this.controller,
-    required this.catalog,
-    required this.onConductorsChanged,
-    required this.hasCalculation,
-    this.onOpenClient,
+    required this.data,
+    required this.onSettings,
+    this.materialSources,
   });
-  final QuoteController controller;
-  final List<QdcPart> catalog;
-  final ValueChanged<int> onConductorsChanged;
-  final bool hasCalculation;
-  final VoidCallback? onOpenClient;
+  final AppData data;
+  final VoidCallback onSettings;
+
+  /// Materiais que o dimensionamento e o quadro podem oferecer, por origem.
+  final Map<String, List<MaterialInput>> Function()? materialSources;
   @override
   State<BudgetPage> createState() => _BudgetPageState();
 }
 
-class _BudgetPageState extends State<BudgetPage> {
-  QuoteController get quote => widget.controller;
-  bool _exporting = false;
-  Future<void> _edit({QuoteLine? item, QdcPart? part}) async {
-    final name = TextEditingController(text: item?.name ?? part?.name ?? '');
-    final unit = TextEditingController(text: item?.unit ?? part?.unit ?? 'un.');
-    final qty = TextEditingController(text: numberPt(item?.quantity ?? 1));
-    final price = TextEditingController(text: numberPt(item?.price ?? 0));
-    final note = TextEditingController(
-      text: item?.note ?? part?.description ?? '',
+class _BudgetPageState extends State<BudgetPage>
+    with AutomaticKeepAliveClientMixin {
+  AppData get data => widget.data;
+  Quote get quote => data.quote;
+  bool _busy = false;
+  @override
+  bool get wantKeepAlive => true;
+
+  // ------------------------------------------------------------------- itens
+
+  Future<void> _edit({QuoteLine? line, QuoteLine? from, ItemKind? kind}) async {
+    final target = quote;
+    final result = await Navigator.push<ItemResult>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ItemFormPage(
+          settings: data.settings,
+          line: line ?? from,
+          initialKind: kind ?? ItemKind.material,
+        ),
+      ),
     );
-    var auto = item != null && !item.manual && !item.overridden;
-    final form = GlobalKey<FormState>();
-    final result = await showDialog<QuoteEdit>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          title: Text(
-            item == null ? 'Adicionar item / serviço' : 'Editar item',
+    if (result == null) return;
+    final index = target.lines.indexWhere((l) => l.id == result.line.id);
+    if (index >= 0) {
+      target.lines[index] = result.line;
+    } else {
+      target.lines.add(result.line);
+    }
+    if (result.remember) data.rememberItem(result.line);
+    data.touch();
+  }
+
+  Future<void> _pick() async {
+    final item = await Navigator.push<SavedItem>(
+      context,
+      MaterialPageRoute(builder: (_) => ItemsPage(data: data, pick: true)),
+    );
+    if (item != null && mounted) await _edit(from: lineFrom(item));
+  }
+
+  void _remove(QuoteLine line) {
+    final target = quote;
+    final index = target.lines.indexOf(line);
+    if (index < 0) return;
+    target.lines.removeAt(index);
+    data.touch();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('“${line.name}” saiu do orçamento.'),
+          action: SnackBarAction(
+            label: 'Desfazer',
+            textColor: blue,
+            onPressed: () {
+              target.lines.insert(index.clamp(0, target.lines.length), line);
+              data.touch();
+            },
           ),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Form(
-                key: form,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextFormField(
-                      controller: name,
-                      maxLength: 180,
-                      decoration: const InputDecoration(
-                        labelText: 'Descrição do item',
-                      ),
-                      validator: (v) => v == null || v.trim().isEmpty
-                          ? 'Informe a descrição.'
-                          : null,
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: unit,
-                      maxLength: 12,
-                      decoration: const InputDecoration(
-                        labelText: 'Unidade (m, un., serviço...)',
-                      ),
-                      validator: (v) => v == null || v.trim().isEmpty
-                          ? 'Informe a unidade.'
-                          : null,
-                    ),
-                    if (item != null && !item.manual)
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Quantidade automática'),
-                        value: auto,
-                        subtitle: const Text(
-                          'Desative para fixar sua própria quantidade.',
-                        ),
-                        onChanged: (v) => setDialog(() {
-                          auto = v!;
-                          if (auto) qty.text = numberPt(item.automaticQuantity);
-                        }),
-                      ),
-                    TextFormField(
-                      key: const ValueKey('budget-quantity'),
-                      controller: qty,
-                      enabled: !auto,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'Quantidade',
-                      ),
-                      validator: (v) => parseDecimal(v ?? '') == null
-                          ? 'Informe um número válido ≥ 0.'
-                          : null,
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      key: const ValueKey('budget-price'),
-                      controller: price,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'Preço unitário (R\$)',
-                      ),
-                      validator: (v) => parseDecimal(v ?? '') == null
-                          ? 'Informe um número válido ≥ 0.'
-                          : null,
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: note,
-                      maxLength: 600,
-                      minLines: 2,
-                      maxLines: 4,
-                      decoration: const InputDecoration(
-                        labelText: 'Observação / especificação',
-                      ),
-                    ),
-                  ],
-                ),
+        ),
+      );
+  }
+
+  Future<void> _import() async {
+    final sources = widget.materialSources?.call() ?? const {};
+    final available = sources.entries.where((e) => e.value.isNotEmpty).toList();
+    if (available.isEmpty) {
+      notify(
+        context,
+        'Calcule circuitos no Dimensionador ou monte o QDC primeiro.',
+      );
+      return;
+    }
+    final chosen = await showModalBottomSheet<List<MaterialInput>>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'Os materiais entram sem preço, para você preencher. Importar das duas origens pode repetir disjuntores e DR.',
+                style: TextStyle(color: muted),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (form.currentState!.validate()) {
-                  Navigator.pop(
-                    context,
-                    QuoteEdit(
-                      name: name.text.trim(),
-                      unit: unit.text.trim(),
-                      price: parseDecimal(price.text)!,
-                      quantity: auto ? null : parseDecimal(qty.text)!,
-                      note: note.text.trim(),
-                    ),
-                  );
-                }
-              },
-              child: const Text('Salvar'),
-            ),
+            for (final e in available)
+              ListTile(
+                leading: const Icon(Icons.playlist_add, color: blue),
+                title: Text(e.key),
+                subtitle: Text('${e.value.length} itens'),
+                onTap: () => Navigator.pop(context, e.value),
+              ),
+            const SizedBox(height: 10),
           ],
         ),
       ),
     );
-    if (result != null) {
-      if (item == null) {
-        quote.addManual(
-          name: result.name,
-          unit: result.unit,
-          quantity: result.quantity ?? 1,
-          price: result.price,
-          note: result.note,
-        );
-      } else {
-        quote.edit(item, result);
-      }
+    if (chosen == null) return;
+    for (final m in chosen) {
+      quote.lines.add(
+        QuoteLine(
+          kind: ItemKind.material,
+          name: m.name,
+          unit: m.unit,
+          quantity: m.pending ? 0 : m.quantity,
+        ),
+      );
     }
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    for (final c in [name, unit, qty, price, note]) {
-      c.dispose();
-    }
+    data.touch();
   }
 
-  Future<void> _catalog() async {
-    var search = '';
-    final part = await showModalBottomSheet<QdcPart>(
+  // -------------------------------------------------------------- documentos
+
+  Future<void> _open() async {
+    final q = await showModalBottomSheet<Quote>(
       context: context,
       isScrollControlled: true,
       builder: (context) => SafeArea(
         child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * .8,
-          child: StatefulBuilder(
-            builder: (context, setSheet) => Column(
+          height: MediaQuery.sizeOf(context).height * .75,
+          child: ListenableBuilder(
+            listenable: data,
+            builder: (context, _) => ListView(
               children: [
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      labelText: 'Buscar material no catálogo',
-                      prefixIcon: Icon(Icons.search),
+                if (data.savedQuotes.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(28),
+                    child: Text(
+                      'Nenhum orçamento salvo ainda.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: muted),
                     ),
-                    onChanged: (v) => setSheet(() => search = v.toLowerCase()),
                   ),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      for (final p in widget.catalog.where(
-                        (p) => p.name.toLowerCase().contains(search),
-                      ))
-                        ListTile(
-                          title: Text(p.name),
-                          subtitle: Text(
-                            '${p.unit} • informe o preço unitário',
-                          ),
-                          trailing: const Icon(Icons.add),
-                          onTap: () => Navigator.pop(context, p),
-                        ),
-                    ],
+                for (final q in data.savedQuotes)
+                  ListTile(
+                    key: ValueKey('open-quote-${q.id}'),
+                    selected: q.id == data.quote.id,
+                    title: Text(
+                      data.client(q.clientId)?.name ??
+                          (q.title.isEmpty ? 'Sem cliente' : q.title),
+                    ),
+                    subtitle: Text(
+                      [
+                        q.number,
+                        datePt(q.date),
+                        if (q.clientId != null && q.title.isNotEmpty) q.title,
+                      ].join(' · '),
+                    ),
+                    trailing: Text(
+                      moneyCents(q.totalCents),
+                      style: const TextStyle(
+                        fontFamily: displayFont,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(context, q),
                   ),
-                ),
               ],
             ),
           ),
         ),
       ),
     );
-    if (part != null && mounted) await _edit(part: part);
+    if (q != null) data.openQuote(q);
+  }
+
+  Future<void> _menu(String action) async {
+    switch (action) {
+      case 'items':
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute(builder: (_) => ItemsPage(data: data)),
+        );
+      case 'import':
+        await _import();
+      case 'duplicate':
+        data.duplicateQuote(quote);
+        if (mounted) notify(context, 'Cópia criada: ${quote.number}.');
+      case 'copy':
+        await _copySummary();
+      case 'delete':
+        final q = quote;
+        final ok = await confirm(
+          context,
+          title: 'Apagar o orçamento ${q.number}?',
+          message:
+              'Os itens, preços e condições deste orçamento serão apagados deste aparelho. O cliente continua salvo.',
+          action: 'Apagar orçamento',
+        );
+        if (ok) data.deleteQuote(q);
+    }
+  }
+
+  Future<void> _copySummary() async {
+    final q = quote, s = data.settings;
+    final material = q.sum(ItemKind.material), labor = q.sum(ItemKind.service);
+    await Clipboard.setData(
+      ClipboardData(
+        text: [
+          if (q.title.trim().isNotEmpty) q.title.trim(),
+          if (material > 0) 'Materiais: ${moneyCents(material)}',
+          if (labor > 0) 'Mão de obra: ${moneyCents(labor)}',
+          'Total: ${moneyCents(q.totalCents)}',
+          if (q.showCard)
+            'No cartão: até ${s.installments}x de ${moneyCents((s.creditTotal(q.totalCents) / s.installments).ceil())}',
+          if (q.deadline.trim().isNotEmpty) 'Prazo: ${q.deadline.trim()}',
+          'Validade: ${q.validityDays} dias',
+        ].join('\n'),
+      ),
+    );
+    if (mounted) notify(context, 'Resumo copiado para colar no WhatsApp.');
   }
 
   Future<void> _export() async {
-    final snapshot = quote.snapshot();
-    if (snapshot.lines.isEmpty) return;
-    if (snapshot.pending > 0) {
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Orçamento com pendências'),
-          content: Text(
-            'Há ${snapshot.pending} item(ns) com quantidade, preço ou metragem pendente. '
-            'Eles aparecerão sinalizados no PDF. Deseja exportar mesmo assim?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Revisar'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Exportar assim'),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true) return;
-    }
-    if (!mounted) return;
-    setState(() => _exporting = true);
-    try {
-      final bytes = await buildQuotePdf(snapshot);
-      if (!mounted) return;
-      final fileName = 'orcamento-${DateTime.now().millisecondsSinceEpoch}.pdf';
-      if (kIsWeb) {
-        await download(bytes, fileName);
-        return;
-      }
-      await Navigator.push<void>(
+    final q = quote;
+    final client = data.client(q.clientId);
+    final gaps = [
+      if (q.pending > 0) '${q.pending} item(ns) sem preço ou quantidade',
+      if (client == null) 'cliente',
+      if (q.title.trim().isEmpty) 'nome do serviço',
+      if (q.deadline.trim().isEmpty) 'prazo de execução',
+      if (q.of(ItemKind.service).isEmpty) 'mão de obra',
+    ];
+    if (gaps.isNotEmpty) {
+      final ok = await confirm(
         context,
-        MaterialPageRoute(
-          builder: (_) => Scaffold(
-            appBar: AppBar(title: const Text('Exportar orçamento')),
-            body: Column(
-              children: [
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text(
-                    'Use compartilhar para enviar o PDF, ou imprimir para escolher “Salvar como PDF” no Android.',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                ),
-                Expanded(
-                  child: PdfPreview(
-                    build: (_) async => bytes,
-                    pdfFileName: fileName,
-                    canChangePageFormat: false,
-                    canChangeOrientation: false,
-                    allowPrinting: true,
-                    allowSharing: true,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+        title: 'Falta preencher',
+        message:
+            'Este orçamento está sem: ${gaps.join(', ')}. Gerar o PDF mesmo assim?',
+        action: 'Gerar assim mesmo',
+        destructive: false,
       );
-    } catch (error) {
+      if (!ok) return;
+    }
+    setState(() => _busy = true);
+    try {
+      final bytes = await buildQuotePdf(q, client, data.settings);
+      data.quoteDelivered(q);
+      await data.flush();
+      if (!mounted) return;
+      await deliverPdf(
+        context,
+        bytes,
+        fileName(['orcamento', q.number, client?.name ?? ''], 'pdf'),
+      );
+    } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Não foi possível exportar o PDF. Tente novamente; seus itens continuam no orçamento.',
-            ),
-          ),
+        notify(
+          context,
+          'Não consegui gerar o PDF. O orçamento continua salvo; tente de novo.',
         );
       }
     } finally {
-      if (mounted) setState(() => _exporting = false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _clearAll() async {
-    if (quote.lines.isEmpty) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Apagar orçamento?'),
-        content: Text(
-          quote.manualOnly
-              ? 'Os itens manuais serão apagados. As seleções automáticas e o cliente serão preservados.'
-              : 'Todos os materiais, itens manuais, preços e quantidades editados serão removidos da lista. Os dados do cliente serão preservados.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFB42318),
-            ),
-            child: const Text('Apagar itens'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      quote.clearAll();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Itens do orçamento apagados; cliente preservado.'),
-          ),
-        );
-      }
-    }
-  }
+  // -------------------------------------------------------------------- tela
 
-  Widget _text(
+  Widget _field(
     String label,
     String value,
-    ValueChanged<String> changed, {
+    ValueChanged<String> save, {
     int lines = 1,
-    int max = 180,
+    int max = 200,
+    String? helper,
+    TextInputType? keyboard,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextFormField(
-      // EditableText owns a scroll position; do not share the tile's bool key.
-      key: PageStorageKey('budget-field-$label'),
+      key: ValueKey('quote-${quote.id}-$label'),
       initialValue: value,
-      onChanged: changed,
-      maxLength: max,
+      minLines: 1,
       maxLines: lines,
-      decoration: InputDecoration(labelText: label, counterText: ''),
+      maxLength: max,
+      keyboardType:
+          keyboard ??
+          (lines > 1 ? TextInputType.multiline : TextInputType.text),
+      textCapitalization: TextCapitalization.sentences,
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: helper,
+        counterText: '',
+      ),
+      onChanged: (v) {
+        save(v);
+        data.save();
+      },
     ),
   );
 
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: quote,
-    builder: (context, _) {
-      final lines = quote.lines;
-      return ListView(
-        key: const PageStorageKey('budget-scroll'),
-        padding: const EdgeInsets.all(16),
+  Widget _line(QuoteLine l) => InkWell(
+    key: ValueKey('line-${l.id}'),
+    borderRadius: BorderRadius.circular(8),
+    onTap: () => _edit(line: l),
+    child: Container(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: line, width: .6)),
+      ),
+      child: Row(
         children: [
-          const Text(
-            'Orçamento',
-            style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Confira cliente, itens e preços antes de exportar. Salve o PDF antes de fechar o app.',
-          ),
-          SwitchListTile(
-            key: const ValueKey('manual-only'),
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Só itens manuais'),
-            subtitle: Text(
-              quote.manualOnly
-                  ? 'Materiais automáticos fora do total e do PDF. Desative para incluí-los.'
-                  : 'Inclui materiais do Dimensionador e do QDC. Revise os circuitos de exemplo.',
-            ),
-            value: quote.manualOnly,
-            onChanged: quote.setManualOnly,
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFF102A49),
-              borderRadius: BorderRadius.circular(16),
-            ),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  quote.snapshot().pending > 0
-                      ? 'TOTAL PARCIAL'
-                      : 'TOTAL ESTIMADO',
-                  style: const TextStyle(color: Colors.white70),
+                  l.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
+                const SizedBox(height: 2),
                 Text(
-                  money(quote.total),
-                  key: const ValueKey('budget-total'),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                if (quote.snapshot().pending > 0)
-                  Text(
-                    '${quote.snapshot().pending} item(ns) com valores ou metragens pendentes.',
-                    style: const TextStyle(
-                      color: Color(0xFFFFDC87),
-                      fontSize: 12,
-                    ),
-                  ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _exporting || lines.isEmpty ? null : _export,
-                      icon: const Icon(Icons.picture_as_pdf),
-                      label: Text(
-                        _exporting ? 'Gerando PDF...' : 'Exportar PDF',
-                      ),
-                    ),
-                    TextButton.icon(
-                      key: const ValueKey('clear-budget'),
-                      onPressed: lines.isEmpty ? null : _clearAll,
-                      icon: const Icon(
-                        Icons.delete_sweep_outlined,
-                        color: Colors.white,
-                      ),
-                      label: const Text(
-                        'Apagar itens',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () async {
-                        final text = [
-                          'Orçamento - ${quote.project}',
-                          for (final l in quote.lines)
-                            '${l.name} | ${numberPt(l.quantity)} ${l.unit} | ${money(l.total)}',
-                          'Total estimado: ${money(quote.total)}',
-                        ].join('\n');
-                        await Clipboard.setData(ClipboardData(text: text));
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Resumo copiado.')),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.copy, color: Colors.white),
-                      label: const Text(
-                        'Copiar resumo',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          ExpansionTile(
-            key: const PageStorageKey('budget-details-expanded'),
-            title: const Text('Dados do orçamento'),
-            initiallyExpanded: false,
-            children: [
-              _text(
-                'Nome do orçamento',
-                quote.project,
-                (v) => quote.project = v,
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: ListTile(
-                  key: const ValueKey('budget-client-summary'),
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.person_outline),
-                  title: Text(
-                    quote.client.trim().isEmpty
-                        ? 'Cliente não cadastrado'
-                        : quote.client,
-                  ),
-                  subtitle: Text(
-                    [
-                      if (quote.clientPhone.trim().isNotEmpty)
-                        quote.clientPhone,
-                      if (quote.clientEmail.trim().isNotEmpty)
-                        quote.clientEmail,
-                      'Dados completos na aba Cliente',
-                    ].join(' • '),
-                  ),
-                  trailing: widget.onOpenClient == null
-                      ? null
-                      : TextButton(
-                          onPressed: widget.onOpenClient,
-                          child: const Text('Abrir'),
-                        ),
-                ),
-              ),
-              _text(
-                'Empresa / profissional',
-                quote.company,
-                (v) => quote.company = v,
-              ),
-              _text(
-                'Contato do responsável',
-                quote.contact,
-                (v) => quote.contact = v,
-              ),
-              _text(
-                'Validade',
-                quote.validity,
-                (v) => quote.validity = v,
-                max: 100,
-              ),
-              _text(
-                'Condições e observações',
-                quote.notes,
-                (v) => quote.notes = v,
-                lines: 4,
-                max: 1500,
-              ),
-            ],
-          ),
-          if (!quote.manualOnly)
-            ExpansionTile(
-              key: const PageStorageKey('budget-sources-expanded'),
-              title: const Text('Origem e conciliação dos materiais'),
-              subtitle: Text(
-                quote.sumSources
-                    ? 'Somar as duas fontes'
-                    : 'Conciliar componentes iguais (maior quantidade)',
-              ),
-              children: [
-                SwitchListTile(
-                  title: const Text('Somar componentes iguais das duas abas'),
-                  subtitle: const Text(
-                    'Desligado: utiliza a maior quantidade para não duplicar a mesma peça. '
-                    'Ligado: considera todas como peças diferentes. Confira a composição por item.',
-                  ),
-                  value: quote.sumSources,
-                  onChanged: quote.setSumSources,
-                ),
-                DropdownButtonFormField<int>(
-                  initialValue: quote.conductorsPerRun,
-                  decoration: const InputDecoration(
-                    labelText: 'Condutores por percurso no Dimensionador',
-                  ),
-                  items: [1, 2, 3, 4, 5]
-                      .map(
-                        (v) => DropdownMenuItem(
-                          value: v,
-                          child: Text('$v condutor(es)'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) widget.onConductorsChanged(v);
-                  },
-                ),
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text(
-                    'Estimativa de cabos: comprimento do circuito × quantidade de condutores acima. '
-                    'Não é um cálculo de PE, retornos ou perdas. Cabos internos do QDC são somados, '
-                    'mas dependem da metragem real informada em cada fio. Pixels não equivalem a metros.',
-                    style: TextStyle(fontSize: 12),
+                  '${quantityPt(l.quantity)} ${l.unit} x ${l.priceCents == 0 ? 'preço a definir' : moneyCents(l.priceCents)}',
+                  style: TextStyle(
+                    color: l.pending ? yellow : muted,
+                    fontSize: 13,
                   ),
                 ),
               ],
             ),
-          if (!widget.hasCalculation && !quote.manualOnly)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                'Dimensionamento pendente: calcule ou recalcule na primeira aba. '
-                'Por enquanto, os itens do QDC e os manuais permanecem aqui.',
-              ),
-            ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () => _edit(),
-                icon: const Icon(Icons.add),
-                label: const Text('Item / mão de obra'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _catalog,
-                icon: const Icon(Icons.inventory_2_outlined),
-                label: const Text('Catálogo'),
-              ),
-              if (quote.hasExcluded)
-                TextButton(
-                  onPressed: quote.restoreExcluded,
-                  child: const Text('Restaurar excluídos'),
-                ),
-            ],
           ),
-          const SizedBox(height: 12),
-          if (lines.isEmpty)
-            const Text(
-              'Nenhum item no orçamento. Inclua peças no QDC ou adicione itens manuais.',
+          const SizedBox(width: 8),
+          Text(
+            l.pending ? 'Completar' : moneyCents(l.totalCents),
+            style: TextStyle(
+              fontFamily: displayFont,
+              fontWeight: FontWeight.w700,
+              color: l.pending ? yellow : ink,
             ),
-          for (final item in lines)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.name,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${numberPt(item.quantity)} ${item.unit} × ${money(item.price)} = ${money(item.total)}',
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      item.manual
-                          ? 'Item manual'
-                          : 'Dimensionador: ${numberPt(item.dimensioner)} • QDC: ${numberPt(item.qdc)}'
-                                ' • ${item.overridden ? 'quantidade fixada' : 'automático'}',
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    if (item.note.isNotEmpty)
-                      Text(
-                        item.note,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFF64748B),
-                        ),
-                      ),
-                    if (item.pending || item.price == 0)
-                      const Text(
-                        'Revisar quantidade / preço pendente',
-                        style: TextStyle(
-                          color: Color(0xFF9A3412),
-                          fontSize: 12,
-                        ),
-                      ),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        TextButton.icon(
-                          key: ValueKey('edit-${item.id}'),
-                          onPressed: () => _edit(item: item),
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          label: const Text('Editar'),
-                        ),
-                        TextButton(
-                          onPressed: () => quote.remove(item),
-                          child: const Text('Excluir'),
-                        ),
-                        if (!item.manual)
-                          TextButton(
-                            onPressed: () => quote.resetLine(item),
-                            child: const Text('Restaurar automático'),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          const SizedBox(height: 18),
-          const Text(
-            'Preços de referência, não cotações de fornecedor. Confirme materiais, marcas, '
-            'frete, perdas e mão de obra. As edições são mantidas ao trocar de aba durante esta sessão.',
-            style: TextStyle(fontSize: 12),
+          ),
+          IconButton(
+            key: ValueKey('remove-${l.id}'),
+            tooltip: 'Tirar do orçamento',
+            onPressed: () => _remove(l),
+            icon: const Icon(Icons.close, size: 19, color: muted),
           ),
         ],
-      );
-    },
+      ),
+    ),
   );
+
+  Widget _group(Quote q, ItemKind kind, IconData icon, String title) {
+    final lines = q.of(kind).toList();
+    return TechPanel(
+      title: title,
+      icon: icon,
+      trailing: Text(
+        moneyCents(q.sum(kind)),
+        style: const TextStyle(
+          fontFamily: displayFont,
+          fontWeight: FontWeight.w700,
+          fontSize: 16,
+        ),
+      ),
+      children: [
+        if (lines.isEmpty)
+          Text(
+            kind == ItemKind.material
+                ? 'Nenhum material. Adicione um por um ou escolha dos seus itens.'
+                : 'Falta lançar a mão de obra.',
+            style: const TextStyle(color: muted),
+          ),
+        for (final l in lines) _line(l),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: ValueKey('add-${kind.name}'),
+            onPressed: () => _edit(kind: kind),
+            icon: const Icon(Icons.add, size: 19),
+            label: Text(
+              kind == ItemKind.material
+                  ? 'Adicionar material'
+                  : 'Adicionar mão de obra',
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _payment(Quote q) {
+    final s = data.settings, total = q.totalCents;
+    final credit = s.creditTotal(total);
+    String rate(double v) => v == 0 ? '' : ' (+${quantityPt(v)}%)';
+    return TechPanel(
+      title: 'Pagamento',
+      icon: Icons.credit_card,
+      trailing: IconButton(
+        tooltip: 'Mudar taxas e condições',
+        onPressed: widget.onSettings,
+        icon: const Icon(Icons.tune, color: blue),
+      ),
+      children: [
+        ValueRow('Pix ou dinheiro', moneyCents(total)),
+        if (q.showCard) ...[
+          ValueRow('Débito${rate(s.debit)}', moneyCents(s.debitTotal(total))),
+          ValueRow('Crédito${rate(s.credit)}', moneyCents(credit)),
+          ValueRow(
+            'Parcelas',
+            '${s.installments}x de ${moneyCents((credit / s.installments).ceil())}',
+          ),
+        ],
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Oferecer cartão neste orçamento'),
+          value: q.showCard,
+          onChanged: (v) {
+            q.showCard = v;
+            data.touch();
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _internal(Quote q) {
+    final s = data.settings, total = q.totalCents;
+    final missing = q.materialsWithoutCost;
+    final margin = q.marginCents;
+    final travel = (q.sum(ItemKind.service) * Settings.travelPercent / 100)
+        .round();
+    final net = q.showCard ? s.creditNet(total) : null;
+    return TechPanel(
+      title: 'Só para você',
+      icon: Icons.lock_outline,
+      accent: violet,
+      children: [
+        ValueRow('Cobrado do cliente', moneyCents(total)),
+        ValueRow('Custo dos itens', moneyCents(-q.knownCostCents)),
+        ValueRow('Outros custos', moneyCents(-q.otherCostsCents)),
+        const Divider(),
+        ValueRow(
+          missing > 0 ? 'Sobra (incompleta)' : 'Sobra estimada',
+          moneyCents(margin),
+          strong: true,
+          color: margin < 0
+              ? danger
+              : missing > 0
+              ? yellow
+              : green,
+        ),
+        if (missing > 0)
+          Notice(
+            missing == 1
+                ? 'Falta o custo de 1 material. A sobra real é menor que essa.'
+                : 'Falta o custo de $missing materiais. A sobra real é menor que essa.',
+          ),
+        if (net != null && net < total)
+          Notice(
+            'Se o cliente pagar no crédito, entram ${moneyCents(net)} na sua conta: ${moneyCents(total - net)} a menos que no Pix. Para empatar, o acréscimo precisa ser de ${numberPt((1 / (1 - s.realCreditFee! / 100) - 1) * 100)}%.',
+          ),
+        const SizedBox(height: 12),
+        TextFormField(
+          key: ValueKey('quote-${q.id}-other-costs'),
+          initialValue: q.otherCostsCents == 0
+              ? ''
+              : numberPt(q.otherCostsCents / 100),
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          autovalidateMode: AutovalidateMode.onUserInteraction,
+          decoration: InputDecoration(
+            labelText: 'Outros custos (R\$)',
+            helperText: [
+              'Combustível, ajudante, parceiro técnico.',
+              if (travel > 0)
+                'Pela sua regra de ${Settings.travelPercent}%, o deslocamento seria ${moneyCents(travel)}.',
+            ].join(' '),
+          ),
+          validator: (v) => v!.trim().isNotEmpty && parseCents(v) == null
+              ? 'Confira o valor.'
+              : null,
+          onChanged: (v) {
+            final cents = v.trim().isEmpty ? 0 : parseCents(v);
+            if (cents == null) return;
+            q.otherCostsCents = cents;
+            data.touch();
+          },
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          'Nada desta parte sai no PDF. A sobra é antes de imposto e do valor das suas horas.',
+          style: TextStyle(color: muted, fontSize: 13, height: 1.35),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return ListenableBuilder(
+      listenable: data,
+      builder: (context, _) {
+        final q = quote;
+        return ListView(
+          key: const PageStorageKey('budget-scroll'),
+          padding: const EdgeInsets.all(16),
+          children: [
+            TechHeader(
+              icon: Icons.receipt_long_outlined,
+              label: 'Orçamento ${q.number} · ${datePt(q.date)}',
+              title: moneyCents(q.totalCents),
+              subtitle: q.pending > 0
+                  ? 'Total parcial: ${q.pending} ${q.pending == 1 ? 'item precisa' : 'itens precisam'} de preço ou quantidade.'
+                  : q.lines.isEmpty
+                  ? 'Comece pelo cliente e lance os itens um por um.'
+                  : '${q.lines.length} ${q.lines.length == 1 ? 'item' : 'itens'}',
+              children: [
+                ClientTile(
+                  data: data,
+                  clientId: q.clientId,
+                  onChanged: (id) {
+                    q.clientId = id;
+                    data.touch();
+                  },
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const ValueKey('add-item'),
+                        onPressed: () => _edit(),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Novo item'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('pick-item'),
+                        onPressed: _pick,
+                        icon: const Icon(Icons.inventory_2_outlined),
+                        label: const Text('Meus itens'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Wrap(
+                    children: [
+                      TextButton.icon(
+                        key: const ValueKey('new-quote'),
+                        onPressed: q.isBlank ? null : () => data.newQuote(),
+                        icon: const Icon(Icons.note_add_outlined, size: 19),
+                        label: const Text('Novo'),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('open-quotes'),
+                        onPressed: _open,
+                        icon: const Icon(Icons.folder_open, size: 19),
+                        label: Text('Salvos (${data.savedQuotes.length})'),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  key: const ValueKey('quote-menu'),
+                  tooltip: 'Mais opções',
+                  onSelected: _menu,
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
+                      value: 'items',
+                      child: Text('Cadastro de Meus itens'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'import',
+                      child: Text('Trazer materiais do cálculo'),
+                    ),
+                    if (!q.isBlank) ...const [
+                      PopupMenuItem(
+                        value: 'copy',
+                        child: Text('Copiar resumo'),
+                      ),
+                      PopupMenuItem(
+                        value: 'duplicate',
+                        child: Text('Duplicar orçamento'),
+                      ),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Apagar orçamento'),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+            _group(
+              q,
+              ItemKind.material,
+              Icons.inventory_2_outlined,
+              'Materiais',
+            ),
+            _group(
+              q,
+              ItemKind.service,
+              Icons.engineering_outlined,
+              'Mão de obra',
+            ),
+            TechPanel(
+              title: 'Dados da proposta',
+              icon: Icons.description_outlined,
+              children: [
+                _field(
+                  'Nome do serviço',
+                  q.title,
+                  (v) => q.title = v,
+                  helper: 'Ex.: Instalação de ponto de recarga veicular',
+                ),
+                _field(
+                  'Resumo do que será feito',
+                  q.summary,
+                  (v) => q.summary = v,
+                  lines: 4,
+                  max: 800,
+                ),
+                FieldGrid(
+                  children: [
+                    _field(
+                      'Prazo de execução',
+                      q.deadline,
+                      (v) => q.deadline = v,
+                      helper: 'Ex.: 2 dias após a compra dos materiais',
+                    ),
+                    _field(
+                      'Validade em dias',
+                      '${q.validityDays}',
+                      (v) {
+                        final n = int.tryParse(v.trim());
+                        if (n != null && n > 0 && n <= 365) q.validityDays = n;
+                      },
+                      keyboard: TextInputType.number,
+                      max: 3,
+                    ),
+                  ],
+                ),
+                _field(
+                  'Observações e o que não está incluso',
+                  q.notes,
+                  (v) => q.notes = v,
+                  lines: 8,
+                  max: 2500,
+                  helper: 'Cada linha vira um tópico no PDF.',
+                ),
+              ],
+            ),
+            _payment(q),
+            _internal(q),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              key: const ValueKey('export-quote'),
+              onPressed: _busy || q.lines.isEmpty ? null : _export,
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: Text(_busy ? 'Gerando PDF...' : 'Gerar PDF do orçamento'),
+            ),
+            const SizedBox(height: 12),
+          ],
+        );
+      },
+    );
+  }
 }

@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'models.dart';
 import '../budget/models.dart';
 
+const breakerAmps = [
+  6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, //
+];
+
 Future<void> configurePart(
   BuildContext context,
   QdcDesign design,
@@ -17,6 +21,9 @@ Future<void> configurePart(
       ) ??
       32;
   if (kind == DeviceKind.idr && ![25, 40, 63, 80].contains(amps)) amps = 63;
+  if (kind == DeviceKind.breaker && !breakerAmps.contains(amps)) amps = 32;
+  // Mantém a curva B de quem já é B: antes a troca virava curva C sem avisar.
+  var curve = (device?.rating ?? '').startsWith('B') ? 'B' : 'C';
   QdcPart? selected;
   await showDialog<void>(
     context: context,
@@ -25,7 +32,7 @@ Future<void> configurePart(
         final validPoles = kind == DeviceKind.idr ? [2, 4] : [1, 2, 3];
         final ampOptions = kind == DeviceKind.idr
             ? [25, 40, 63, 80]
-            : [6, 10, 16, 20, 25, 32, 40, 50, 63];
+            : breakerAmps;
         return AlertDialog(
           title: Text(
             device == null ? 'Inserir componente' : 'Modelo do componente',
@@ -81,6 +88,8 @@ Future<void> configurePart(
                                     'Bifásico (L1 / L2)',
                                     'Trifásico (L1 / L2 / L3)',
                                   ][p - 1]
+                                : p == 1
+                                ? '1 polo'
                                 : '$p polos',
                           ),
                         ),
@@ -105,6 +114,21 @@ Future<void> configurePart(
                     onChanged: (v) => setDialog(() => amps = v!),
                   ),
                 ],
+                if (kind == DeviceKind.breaker) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    key: const ValueKey('curva'),
+                    initialValue: curve,
+                    decoration: const InputDecoration(
+                      labelText: 'Curva de disparo',
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'B', child: Text('Curva B')),
+                      DropdownMenuItem(value: 'C', child: Text('Curva C')),
+                    ],
+                    onChanged: (v) => setDialog(() => curve = v!),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   kind == DeviceKind.idr
@@ -112,7 +136,7 @@ Future<void> configurePart(
                             'IDR 4P: até três fases + neutro. Rede bifásica com neutro pode exigir 4P. '
                             'Não confunda número de fases com polos.'
                       : 'Confira corrente, passo dos módulos e compatibilidade dos bornes. '
-                            'A escolha aqui altera a ilustração e o orçamento, não dimensiona a proteção.',
+                            'A escolha aqui altera a ilustração, não dimensiona a proteção.',
                   style: const TextStyle(fontSize: 12),
                 ),
               ],
@@ -133,7 +157,7 @@ Future<void> configurePart(
                     ? amps == 63
                           ? 'idr-${poles}p'
                           : 'idr-${poles}p-$amps'
-                    : 'dj-${poles}p-$amps';
+                    : 'dj-${poles}p-$amps-${curve.toLowerCase()}';
                 selected = catalog.firstWhere((p) => p.id == id);
                 Navigator.pop(dialogContext);
               },
@@ -223,7 +247,7 @@ Future<void> editWireDetails(
               const SizedBox(height: 10),
               const Text(
                 'Sem escala: pixels não viram metros. Informe a metragem medida. '
-                'Zero deixa o cabo como pendência no orçamento. A seção não é calculada pelo editor.',
+                'Zero deixa o cabo como pendência na lista de materiais. A seção não é calculada pelo editor.',
                 style: TextStyle(fontSize: 12),
               ),
             ],

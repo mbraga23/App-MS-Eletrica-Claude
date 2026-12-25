@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'models.dart';
 import '../budget/models.dart';
 import '../catalog.dart' show catalogPart;
+import '../ui/tech.dart';
 
 String terminalLabel(QdcDevice device, int index) {
   if (device.modular) {
@@ -142,7 +143,7 @@ class _WireFormState extends State<WireForm> {
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text(
               '+ Inserir entrada, saída ou barramento',
-              style: TextStyle(color: Color(0xFF1769E0)),
+              style: TextStyle(color: blue),
             ),
           ),
         ),
@@ -316,7 +317,7 @@ class _WireFormState extends State<WireForm> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Zero mantém a metragem pendente no orçamento. A seção é uma escolha manual, não um dimensionamento automático.',
+                'Zero mantém a metragem pendente na lista de materiais. A seção é uma escolha manual, não um dimensionamento automático.',
                 style: TextStyle(fontSize: 12),
               ),
               if (widget.wire != null)
@@ -336,7 +337,7 @@ class _WireFormState extends State<WireForm> {
                     'Ligação N–PE desenhada: no TN-S eles permanecem separados. '
                     'O app permite ilustrar, mas não aprova a conexão para execução.',
                     style: TextStyle(
-                      color: Color(0xFF9A3412),
+                      color: yellow,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -358,7 +359,7 @@ class _WireFormState extends State<WireForm> {
               ),
               const SizedBox(height: 10),
               const Text(
-                'A alteração atualiza o desenho e o orçamento. Desfazer restaura a ligação anterior.',
+                'A alteração atualiza o desenho e a lista de materiais. Desfazer restaura a ligação anterior.',
                 style: TextStyle(fontSize: 12),
               ),
             ],

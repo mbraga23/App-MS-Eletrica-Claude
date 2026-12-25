@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'content.dart';
 import 'illustrations.dart';
-
-const _navy = Color(0xFF102A49), _blue = Color(0xFF1769E0);
+import '../ui/tech.dart';
 
 String _normalize(String value) => value
     .toLowerCase()
@@ -57,46 +56,18 @@ class _ResidentialGuidePageState extends State<ResidentialGuidePage> {
       key: const PageStorageKey('residential-guide-scroll'),
       padding: const EdgeInsets.all(16),
       children: [
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: _navy,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'GUIA RESIDENCIAL · 25 CASOS',
-                style: TextStyle(
-                  color: Color(0xFFFFD252),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              SizedBox(height: 8),
-              Text(
-                'Entenda os sinais.\nInvestigue com segurança.',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              SizedBox(height: 12),
-              Text(
-                'Apostila ilustrada, disponível sem internet. Erros e problemas comuns: '
-                'sintomas, causas prováveis e o que o profissional precisa conferir.',
-                style: TextStyle(color: Colors.white70, height: 1.4),
-              ),
-            ],
-          ),
+        const TechHeader(
+          icon: Icons.menu_book_rounded,
+          label: 'Guia residencial, 25 casos',
+          title: 'Entenda os sinais e investigue com segurança',
+          subtitle:
+              'Apostila ilustrada, disponível sem internet: sintomas, causas prováveis e o que o profissional precisa conferir.',
         ),
         const SizedBox(height: 12),
         const Text(
           'Seleção didática, não ranking estatístico. Os casos são exemplos: '
           'um mesmo sintoma pode ter várias causas. As ilustrações não autorizam intervenções nem representam projeto executivo.',
-          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          style: TextStyle(fontSize: 12, color: muted),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -167,16 +138,14 @@ class _ResidentialGuidePageState extends State<ResidentialGuidePage> {
                           style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w800,
-                            color: _navy,
+                            color: ink,
                           ),
                         ),
                         const SizedBox(height: 8),
                         Text(
                           '${topic.category} · ${topic.urgency}',
                           style: TextStyle(
-                            color: topic.urgency == 'Urgente'
-                                ? const Color(0xFFB42318)
-                                : _blue,
+                            color: topic.urgency == 'Urgente' ? danger : blue,
                             fontWeight: FontWeight.w700,
                             fontSize: 12,
                           ),
@@ -186,13 +155,13 @@ class _ResidentialGuidePageState extends State<ResidentialGuidePage> {
                           topic.symptom,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Color(0xFF64748B)),
+                          style: const TextStyle(color: muted),
                         ),
                         const SizedBox(height: 12),
                         const Text(
                           'Ler causas e explicação >',
                           style: TextStyle(
-                            color: _blue,
+                            color: blue,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -245,16 +214,16 @@ class _GuideCasePageState extends State<GuideCasePage> {
         margin: const EdgeInsets.only(bottom: 14),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: panel,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFFDCE4EE)),
+          border: Border.all(color: line),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(icon, color: color ?? _blue, size: 21),
+                Icon(icon, color: color ?? blue, size: 21),
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
@@ -262,7 +231,7 @@ class _GuideCasePageState extends State<GuideCasePage> {
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
-                      color: color ?? _navy,
+                      color: color ?? ink,
                     ),
                   ),
                 ),
@@ -277,7 +246,7 @@ class _GuideCasePageState extends State<GuideCasePage> {
     context: context,
     builder: (context) => Dialog.fullscreen(
       child: Scaffold(
-        backgroundColor: _navy,
+        backgroundColor: navy,
         appBar: AppBar(title: Text('Ilustração · caso ${topic.id}')),
         body: InteractiveViewer(
           minScale: 1,
@@ -317,7 +286,7 @@ class _GuideCasePageState extends State<GuideCasePage> {
             style: const TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w800,
-              color: _navy,
+              color: ink,
             ),
           ),
           const SizedBox(height: 10),
@@ -363,17 +332,12 @@ class _GuideCasePageState extends State<GuideCasePage> {
             topic.professional,
             Icons.engineering_outlined,
           ),
-          _section(
-            'O que não fazer',
-            topic.avoid,
-            Icons.block,
-            color: const Color(0xFFB42318),
-          ),
+          _section('O que não fazer', topic.avoid, Icons.block, color: danger),
           Container(
             padding: const EdgeInsets.all(15),
             margin: const EdgeInsets.only(bottom: 14),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFF2DD),
+              color: yellowTint,
               borderRadius: BorderRadius.circular(12),
             ),
             child: const Text(
@@ -404,7 +368,7 @@ class _GuideCasePageState extends State<GuideCasePage> {
                       SelectableText(
                         guideSources[id]!.url,
                         key: PageStorageKey('guide-url-${topic.id}-$id'),
-                        style: const TextStyle(fontSize: 12, color: _blue),
+                        style: const TextStyle(fontSize: 12, color: blue),
                       ),
                       TextButton.icon(
                         onPressed: () async {
@@ -447,7 +411,7 @@ class _GuideCasePageState extends State<GuideCasePage> {
           const Text(
             'Material educacional. As imagens são hipóteses visuais e não esquemas de ligação. '
             'Trabalhos na instalação devem ser realizados por profissional qualificado, com desenergização e verificação apropriadas.',
-            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+            style: TextStyle(fontSize: 12, color: muted),
           ),
         ],
       ),

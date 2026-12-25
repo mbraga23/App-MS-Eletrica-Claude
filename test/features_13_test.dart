@@ -1,17 +1,11 @@
-import 'dart:io';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:eletro_dimensiona/main.dart';
 import 'package:eletro_dimensiona/qdc/models.dart';
 import 'package:eletro_dimensiona/qdc/editor.dart';
 import 'package:eletro_dimensiona/qdc/wire_form.dart';
-import 'package:eletro_dimensiona/budget/page.dart';
 import 'package:eletro_dimensiona/guide/content.dart';
 import 'package:eletro_dimensiona/guide/page.dart';
-import 'package:eletro_dimensiona/guide/illustrations.dart';
+import 'support.dart';
 
 Future<void> mobile(WidgetTester t, {double width = 390}) async {
   await t.binding.setSurfaceSize(Size(width, 950));
@@ -44,45 +38,13 @@ Future<void> save(WidgetTester t) async {
   await t.pumpAndSettle();
 }
 
-Future<void> previewFonts(WidgetTester t) => t.runAsync(() async {
-  for (final pair in [
-    ('Roboto', 'C:/Windows/Fonts/arial.ttf'),
-    ('MaterialIcons', 'build/unit_test_assets/fonts/MaterialIcons-Regular.otf'),
-  ]) {
-    final f = File(pair.$2);
-    if (f.existsSync()) {
-      await (FontLoader(
-        pair.$1,
-      )..addFont(f.readAsBytes().then(ByteData.sublistView))).load();
-    }
-  }
-});
-
-Future<void> screenshot(WidgetTester t, GlobalKey key, String name) =>
-    t.runAsync(() async {
-      final img =
-          await (key.currentContext!.findRenderObject()
-                  as RenderRepaintBoundary)
-              .toImage(pixelRatio: 1.5);
-      final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
-      Directory('output/preview/1.4').createSync(recursive: true);
-      File(
-        'output/preview/1.4/$name.png',
-      ).writeAsBytesSync(bytes!.buffer.asUint8List());
-      img.dispose();
-    });
-
 void main() {
   testWidgets(
     'edit endpoints from wire list, preserve route and sync budget, undo restores',
     (t) async {
       await mobile(t);
-      await t.pumpWidget(
-        const EletroDimensionaApp(splashDuration: Duration.zero),
-      );
-      await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(Tab, 'QDC'));
-      await t.pumpAndSettle();
+      final data = await openApp(t, sample());
+      await openTab(t, 'QDC');
       final d = t.widget<QdcEditor>(find.byType(QdcEditor)).design;
       final old = d.wires.first;
       await t.scrollUntilVisible(
@@ -116,13 +78,10 @@ void main() {
       expect(find.textContaining('PE · Borne 5 > N · Borne 6'), findsOneWidget);
       Navigator.pop(t.element(find.text('Ligações do desenho')));
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(Tab, 'Orçamento'));
-      await t.pumpAndSettle();
-      final c = t.widget<BudgetPage>(find.byType(BudgetPage)).controller;
-      expect(
-        c.lines.any((l) => l.id.startsWith('cabo-') && l.qdc == 2.75),
-        isTrue,
+      final wire = (data.panel['wires'] as List).cast<Map>().firstWhere(
+        (w) => w['id'] == old.id,
       );
+      expect(wire['length'], 2.75, reason: 'a edição já foi para o arquivo');
       d.undo();
       await t.pumpAndSettle();
       expect(d.wire(old.id)!.from, old.from);
@@ -214,12 +173,8 @@ void main() {
     'guide searches without accents, navigates cases, sources survive scrolling',
     (t) async {
       await mobile(t, width: 360);
-      await t.pumpWidget(
-        const EletroDimensionaApp(splashDuration: Duration.zero),
-      );
-      await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(Tab, 'Guia 25'));
-      await t.pumpAndSettle();
+      await openApp(t, sample());
+      await openTab(t, 'Guia 25');
       await t.enterText(find.byKey(const ValueKey('guide-search')), 'chuveiro');
       await t.pumpAndSettle();
       await t.scrollUntilVisible(
@@ -290,92 +245,4 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
-
-  testWidgets('preview all 25 illustrations, guide mobile and wire form', (
-    t,
-  ) async {
-    if (!const bool.fromEnvironment('GUIDE_PREVIEW')) return;
-    await previewFonts(t);
-    await t.runAsync(() async {
-      Directory('output/preview/1.4/cases').createSync(recursive: true);
-      for (final topic in homeCases) {
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder)..scale(2);
-        CaseIllustration(topic).paint(canvas, const Size(620, 360));
-        final picture = recorder.endRecording();
-        final img = await picture.toImage(1240, 720);
-        final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
-        File(
-          'output/preview/1.4/cases/case-${topic.id.toString().padLeft(2, '0')}.png',
-        ).writeAsBytesSync(bytes!.buffer.asUint8List());
-        img.dispose();
-        picture.dispose();
-      }
-      for (var group = 0; group < 2; group++) {
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-        final subset = homeCases.skip(group * 15).take(15).toList();
-        for (var i = 0; i < subset.length; i++) {
-          canvas.save();
-          canvas.translate((i % 3) * 620.0, (i ~/ 3) * 360.0);
-          CaseIllustration(subset[i]).paint(canvas, const Size(620, 360));
-          canvas.restore();
-        }
-        final picture = recorder.endRecording();
-        final img = await picture.toImage(
-          1860,
-          ((subset.length / 3).ceil()) * 360,
-        );
-        final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
-        File(
-          'output/preview/1.4/contact-${group + 1}.png',
-        ).writeAsBytesSync(bytes!.buffer.asUint8List());
-        img.dispose();
-        picture.dispose();
-      }
-    });
-    await mobile(t);
-    final key = GlobalKey();
-    await t.pumpWidget(
-      RepaintBoundary(
-        key: key,
-        child: const EletroDimensionaApp(splashDuration: Duration.zero),
-      ),
-    );
-    await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(Tab, 'Guia 25'));
-    await t.pumpAndSettle();
-    await screenshot(t, key, 'guia');
-    await t.scrollUntilVisible(
-      find.byKey(const ValueKey('guide-case-1')),
-      200,
-      scrollable: find
-          .descendant(
-            of: find.byType(ResidentialGuidePage),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await t.tap(find.byKey(const ValueKey('guide-case-1')));
-    await t.pumpAndSettle();
-    await screenshot(t, key, 'caso-detalhes');
-    await t.pageBack();
-    await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(Tab, 'QDC'));
-    await t.pumpAndSettle();
-    final d = t.widget<QdcEditor>(find.byType(QdcEditor)).design;
-    await t.scrollUntilVisible(
-      find.text('${d.wires.length} fios'),
-      220,
-      scrollable: find.byType(Scrollable).last,
-    );
-    await t.pumpAndSettle();
-    await t.tap(find.text('${d.wires.length} fios'));
-    await t.pumpAndSettle();
-    await screenshot(t, key, 'lista-fios');
-    await t.tap(find.byKey(ValueKey('wire-row-${d.wires.first.id}')));
-    await t.pumpAndSettle();
-    await screenshot(t, key, 'editar-fio');
-    expect(t.takeException(), isNull);
-  });
 }

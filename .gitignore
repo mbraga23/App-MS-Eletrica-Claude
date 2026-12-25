@@ -56,4 +56,7 @@ app.*.map.json
 *.p12
 *.mswb
 key.properties
+config.local.json
+*.jsonl
+backup-*.json
 *.log

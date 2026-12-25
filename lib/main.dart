@@ -3,24 +3,18 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'qdc/models.dart';
 import 'qdc/editor.dart';
-import 'catalog.dart' show qdcCatalog, catalogPart;
+import 'catalog.dart' show qdcCatalog, cablePart, catalogPart;
 export 'catalog.dart' show qdcCatalog;
 import 'budget/models.dart';
 import 'budget/page.dart';
 import 'client/page.dart';
+import 'data/app_data.dart';
+import 'data/store.dart';
 import 'guide/page.dart';
-import 'wallbox/model.dart';
+import 'norm/tables.dart';
+import 'settings/page.dart';
+import 'ui/tech.dart';
 import 'wallbox/page.dart';
-
-const navy = Color(0xFF0B1F3A);
-const navy2 = Color(0xFF12335D);
-const blue = Color(0xFF1769E0);
-const green = Color(0xFF16A36B);
-const yellow = Color(0xFFFFC928);
-const ink = Color(0xFF152238);
-const muted = Color(0xFF64748B);
-const line = Color(0xFFDCE4EE);
-const pale = Color(0xFFF5F8FC);
 
 enum LoadType { lighting, outlet, specific, tue, equipment }
 
@@ -66,6 +60,45 @@ class LoadItem {
 
   /// False means the user identified this section as an exclusive conduit.
   final bool applyGrouping;
+
+  Map<String, dynamic> toJson() => {
+    'type': type.name,
+    'name': name,
+    'quantity': quantity,
+    'power': power,
+    'voltage': voltage,
+    'length': length,
+    'powerFactor': powerFactor,
+    'grouping': groupingCircuits,
+    'applyGrouping': applyGrouping,
+  };
+
+  /// Devolve null se o registro salvo não puder ser usado com segurança.
+  static LoadItem? fromJson(Map<String, dynamic> m) {
+    double n(String k) => m[k] is num ? (m[k] as num).toDouble() : -1;
+    final type = LoadType.values.asNameMap()[m['type']];
+    final grouping = n('grouping').round();
+    if (type == null ||
+        n('quantity') < 1 ||
+        n('power') <= 0 ||
+        n('voltage') <= 0 ||
+        n('length') < 0 ||
+        n('powerFactor') <= 0 ||
+        n('powerFactor') > 1) {
+      return null;
+    }
+    return LoadItem(
+      type: type,
+      name: '${m['name']}',
+      quantity: n('quantity').round(),
+      power: n('power'),
+      voltage: n('voltage').round(),
+      length: n('length'),
+      powerFactor: n('powerFactor'),
+      groupingCircuits: groupingOptions.contains(grouping) ? grouping : 1,
+      applyGrouping: m['applyGrouping'] != false,
+    );
+  }
 }
 
 class ConductorChoice {
@@ -111,7 +144,11 @@ class CircuitResult {
     required this.kitchenServiceWarning,
     required this.protectionValid,
     required this.tugSplitRecommendation,
+    this.raisedByVoltageDrop = false,
   });
+
+  /// A seção subiu por causa da queda de tensão, e não da corrente.
+  final bool raisedByVoltageDrop;
   final LoadItem load;
   final int index;
   final double totalPower;
@@ -137,13 +174,17 @@ class Calculation {
     required this.demandFactor,
     required this.feederCurrent,
     required this.feederConductor,
+    required this.feederBreaker,
     required this.feederVoltageDropPercent,
     required this.feederVoltageDropVolts,
   });
   final List<CircuitResult> circuits;
   final Map<int, double> phaseLoads;
   final double demandFactor, feederCurrent;
-  final ConductorChoice feederConductor;
+
+  /// Null quando nenhum cabo e disjuntor da lista atendem.
+  final ConductorChoice? feederConductor;
+  final int? feederBreaker;
   final double? feederVoltageDropPercent, feederVoltageDropVolts;
 }
 
@@ -162,10 +203,8 @@ String normalizeElectricalName(String value) => value
     .replaceAll('ú', 'u')
     .replaceAll('ç', 'c');
 
-double? parseFiniteElectricalNumber(String value) {
-  final number = double.tryParse(value.trim().replaceAll(',', '.'));
-  return number != null && number.isFinite ? number : null;
-}
+/// "5.500" é 5500 W: ponto seguido de três dígitos separa milhar.
+double? parseFiniteElectricalNumber(String value) => parsePt(value);
 
 /// All percentage fields in the UI use 1 = 1%, 95 = 95%, 100 = 100%.
 double? parseElectricalPercentage(String value) {
@@ -204,6 +243,31 @@ const nbr5410B1PvcTwoLoaded = <ConductorChoice>[
   ConductorChoice(70, 192),
   ConductorChoice(95, 232),
 ];
+
+/// Alimentador geral, com eletroduto próprio (Fg = 1). Duas fases com neutro e
+/// trifásico contam três condutores carregados (NBR 5410, tabela 46).
+(ConductorChoice, int)? selectFeeder(
+  double current, {
+  required int phases,
+  double temperatureFactor = 1,
+}) {
+  if (!current.isFinite || current <= 0) return null;
+  for (final section in cableSections.where((s) => s >= 2.5)) {
+    final capacity = cableCapacity(
+      section: section,
+      insulation: Insulation.pvc,
+      method: InstallMethod.b1,
+      threeLoaded: phases > 1,
+    )!;
+    final breaker = pickCommercialElectricalBreaker(
+      current,
+      capacity * temperatureFactor,
+      minimum: 16,
+    );
+    if (breaker != null) return (ConductorChoice(section, capacity), breaker);
+  }
+  return null;
+}
 
 List<ConductorChoice> electricalConductorChoices(LoadType type) =>
     type == LoadType.lighting
@@ -593,13 +657,80 @@ const practicalCases = <PracticalCase>[
   ),
 ];
 
-void main() => runApp(const EletroDimensionaApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const _Loader());
+}
+
+/// Abre os dados salvos antes de mostrar as telas. Se o armazenamento falhar,
+/// avisa em vez de começar vazio e correr o risco de gravar por cima.
+class _Loader extends StatefulWidget {
+  const _Loader();
+  @override
+  State<_Loader> createState() => _LoaderState();
+}
+
+class _LoaderState extends State<_Loader> {
+  AppData? _data;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _open();
+  }
+
+  Future<void> _open() async {
+    setState(() => _failed = false);
+    try {
+      final data = await AppData.open(await openDeviceStore());
+      if (mounted) setState(() => _data = data);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _data != null
+      ? EletroDimensionaApp(data: _data)
+      : MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: techTheme(),
+          home: Scaffold(
+            body: Center(
+              child: !_failed
+                  ? const CircularProgressIndicator()
+                  : Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Não consegui abrir os dados salvos neste aparelho. Nada foi apagado.',
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: _open,
+                            child: const Text('Tentar de novo'),
+                          ),
+                        ],
+                      ),
+                    ),
+            ),
+          ),
+        );
+}
 
 class EletroDimensionaApp extends StatefulWidget {
   const EletroDimensionaApp({
     super.key,
-    this.splashDuration = const Duration(milliseconds: 2200),
+    this.splashDuration = const Duration(milliseconds: 1800),
+    this.data,
   });
+
+  /// Sem dados informados, o app funciona só em memória (testes).
+  final AppData? data;
 
   final Duration splashDuration;
 
@@ -609,6 +740,7 @@ class EletroDimensionaApp extends StatefulWidget {
 
 class _EletroDimensionaAppState extends State<EletroDimensionaApp> {
   bool _showStartup = true;
+  late final AppData _data = widget.data ?? AppData.memory();
 
   @override
   void initState() {
@@ -624,49 +756,15 @@ class _EletroDimensionaAppState extends State<EletroDimensionaApp> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = ColorScheme.fromSeed(seedColor: blue);
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'EletroDimensiona',
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: scheme.copyWith(
-          primary: blue,
-          surface: pale,
-          onSurface: ink,
-        ),
-        scaffoldBackgroundColor: pale,
-        appBarTheme: const AppBarTheme(
-          backgroundColor: navy,
-          foregroundColor: Colors.white,
-          elevation: 0,
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 13,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: line),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: line),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: blue, width: 1.5),
-          ),
-        ),
-      ),
+      theme: techTheme(),
       home: AnimatedSwitcher(
         duration: const Duration(milliseconds: 260),
         child: _showStartup
             ? const StartupSplash(key: ValueKey('startup-splash'))
-            : const HomePage(key: ValueKey('app-home')),
+            : HomePage(key: const ValueKey('app-home'), data: _data),
       ),
     );
   }
@@ -677,19 +775,19 @@ class StartupSplash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final logoSize = math.min(MediaQuery.sizeOf(context).width * .42, 168.0);
+    final width = math.min(MediaQuery.sizeOf(context).width, 460.0);
     return Scaffold(
       backgroundColor: navy,
       body: Stack(
         children: [
           const Positioned.fill(
             child: IgnorePointer(
-              child: CustomPaint(painter: _SplashGridPainter()),
+              child: CustomPaint(painter: CircuitPainter(opacity: .38)),
             ),
           ),
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 26),
+              padding: const EdgeInsets.symmetric(vertical: 26),
               child: Column(
                 children: [
                   const Spacer(flex: 3),
@@ -701,17 +799,21 @@ class StartupSplash extends StatelessWidget {
                       scale: value,
                       child: Opacity(opacity: value.clamp(.0, 1), child: child),
                     ),
-                    child: EletroLogo(size: logoSize),
+                    child: Image.asset(
+                      'assets/ms-logo.webp',
+                      key: const ValueKey('startup-logo'),
+                      width: width,
+                      semanticLabel: 'MS Elétrica & Tech',
+                    ),
                   ),
-                  const SizedBox(height: 25),
                   const Text(
                     'EletroDimensiona',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 28,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -.5,
+                      fontFamily: displayFont,
+                      fontSize: 30,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: 7),
@@ -722,15 +824,16 @@ class StartupSplash extends StatelessWidget {
                   ),
                   const Spacer(flex: 4),
                   Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 28),
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 14,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF16365E).withValues(alpha: .92),
+                      color: panel.withValues(alpha: .92),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFF31547C)),
+                      border: Border.all(color: line),
                     ),
                     child: const Column(
                       children: [
@@ -776,153 +879,22 @@ class StartupSplash extends StatelessWidget {
   }
 }
 
-class EletroLogo extends StatelessWidget {
-  const EletroLogo({super.key, required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Logo EletroDimensiona',
-    image: true,
-    child: SizedBox(
-      key: const ValueKey('startup-logo'),
-      width: size,
-      height: size,
-      child: CustomPaint(painter: _EletroLogoPainter()),
-    ),
-  );
-}
-
-class _SplashGridPainter extends CustomPainter {
-  const _SplashGridPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xFF7190B8).withValues(alpha: .12)
-      ..strokeWidth = 1;
-    for (var x = -size.height; x < size.width + size.height; x += 28) {
-      canvas.drawLine(
-        Offset(x, 0),
-        Offset(x + size.height, size.height),
-        paint,
-      );
-      canvas.drawLine(
-        Offset(x, size.height),
-        Offset(x + size.height, 0),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _SplashGridPainter oldDelegate) => false;
-}
-
-class _EletroLogoPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = math.min(size.width, size.height) / 108;
-    final dx = (size.width - 108 * scale) / 2;
-    final dy = (size.height - 108 * scale) / 2;
-    canvas
-      ..save()
-      ..translate(dx, dy)
-      ..scale(scale);
-
-    void rounded(Rect rect, double radius, Color color) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, Radius.circular(radius)),
-        Paint()..color = color,
-      );
-    }
-
-    final panelShadow = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(
-          const Rect.fromLTWH(4, 4, 100, 100),
-          const Radius.circular(14),
-        ),
-      );
-    canvas.drawShadow(
-      panelShadow,
-      Colors.black.withValues(alpha: .35),
-      8,
-      false,
-    );
-    rounded(const Rect.fromLTWH(4, 4, 100, 100), 14, navy);
-    rounded(const Rect.fromLTWH(19, 22, 70, 68), 6, const Color(0xFFD7DADF));
-    rounded(const Rect.fromLTWH(22, 28, 64, 57), 3, const Color(0xFFEEF1F3));
-
-    final linePaint = Paint()
-      ..color = const Color(0xFF737B83)
-      ..strokeWidth = 3;
-    canvas
-      ..drawLine(const Offset(28, 44), const Offset(80, 44), linePaint)
-      ..drawLine(const Offset(28, 68), const Offset(80, 68), linePaint);
-
-    for (var i = 0; i < 4; i++) {
-      final x = 31.0 + i * 12;
-      rounded(Rect.fromLTWH(x, 33, 9, 10), 1, const Color(0xFF1565C0));
-      rounded(Rect.fromLTWH(x, 48, 9, 19), 1, Colors.white);
-    }
-    rounded(const Rect.fromLTWH(44, 72, 8, 9), 1, green);
-    rounded(const Rect.fromLTWH(56, 72, 8, 9), 1, green);
-    canvas
-      ..drawRect(
-        const Rect.fromLTWH(25, 34, 3, 42),
-        Paint()..color = const Color(0xFFE21C2C),
-      )
-      ..drawRect(const Rect.fromLTWH(80, 34, 3, 42), Paint()..color = blue);
-
-    final bolt = Path()
-      ..moveTo(63, 8)
-      ..lineTo(42, 49)
-      ..lineTo(55, 49)
-      ..lineTo(47, 99)
-      ..lineTo(78, 52)
-      ..lineTo(64, 52)
-      ..close();
-    canvas.drawShadow(bolt, Colors.black.withValues(alpha: .45), 3, false);
-    canvas.drawPath(bolt, Paint()..color = yellow);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _EletroLogoPainter oldDelegate) => false;
-}
-
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, required this.data});
+  final AppData data;
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
+  static const _budgetTab = 3, _wallboxTab = 4;
   late final TabController _tabController;
+  AppData get _data => widget.data;
   final _qdcDesign = QdcDesign();
-  final _quote = QuoteController();
-  Inspection _inspection = Inspection();
+  late final AppLifecycleListener _lifecycle;
 
-  Future<void> _openInspection() async {
-    final action = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => WallboxPage(data: _inspection, quote: _quote),
-      ),
-    );
-    if (!mounted) return;
-    if (action == 'client') _tabController.animateTo(2);
-    if (action == 'clear') setState(() => _inspection = Inspection());
-    if (action == 'budget') {
-      _quote.includeWallbox(_inspection.model);
-      _openBudget();
-    }
-  }
-
-  final _projectController = TextEditingController(text: 'Minha instalação');
+  final _projectController = TextEditingController();
   final _loadNameController = TextEditingController();
   final _quantityController = TextEditingController(text: '1');
   final _powerController = TextEditingController(text: '100');
@@ -938,6 +910,8 @@ class _HomePageState extends State<HomePage>
   int _voltage = 127;
   int _groupingCircuits = 1;
   bool _applyGrouping = true;
+  int _ambient = 30;
+  int _conductorsPerRun = 3;
   LoadType _loadType = LoadType.lighting;
   List<LoadItem> _loads = [];
 
@@ -946,22 +920,106 @@ class _HomePageState extends State<HomePage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
-    _loads = _presetLoads('Casa');
-    _qdcDesign.seed(_loads.map((load) => load.name).toList());
-    _calculate();
-    if (_qdcModules > 12) {
-      _qdcSize = '24 módulos';
-    }
+    _tabController = TabController(length: 6, vsync: this);
+    _restore();
     _qdcDesign.addListener(_qdcChanged);
-    _syncBudget();
+    for (final c in [
+      _projectController,
+      _demandFactorController,
+      _feederLengthController,
+    ]) {
+      c.addListener(_remember);
+    }
+    // Sair do app não pode perder o que acabou de ser digitado.
+    _lifecycle = AppLifecycleListener(
+      onHide: _data.flush,
+      onPause: _data.flush,
+    );
+    if (_data.loadWarning != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Confira seus dados'),
+            content: Text(_data.loadWarning!),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Entendi'),
+              ),
+            ],
+          ),
+        );
+      });
+    }
+  }
+
+  bool _restoring = false;
+
+  /// Lê do arquivo o último dimensionamento e o último quadro.
+  void _restore() {
+    _restoring = true;
+    final m = _data.dimensioner;
+    T pick<T>(String key, List<T> options, T fallback) =>
+        options.contains(m[key]) ? m[key] as T : fallback;
+    String text(String key, String fallback) =>
+        m[key] is String ? m[key] as String : fallback;
+    _projectController.text = text('project', '');
+    _demandFactorController.text = text('demand', '100');
+    _feederLengthController.text = text('feederLength', '');
+    _network = pick('network', ['127/220 V', '220/380 V'], '127/220 V');
+    _place = pick('place', ['Residencial', 'Comercial', 'Oficina'], _place);
+    _phases = pick('phases', [1, 2, 3], 2);
+    _ambient = pick('ambient', ambientTemperatures, 30);
+    _conductorsPerRun = pick('conductors', [1, 2, 3, 4, 5], 3);
+    _qdcSize = pick('qdcSize', ['12 módulos', '24 módulos'], '12 módulos');
+    _loads = [
+      for (final l in m['loads'] is List ? m['loads'] as List : const [])
+        if (l is Map) ?LoadItem.fromJson(Map<String, dynamic>.from(l)),
+    ];
+    if (!_availableVoltages.contains(_voltage)) {
+      _voltage = _availableVoltages.first;
+    }
+    _calculation = null;
+    _qdcDesign.restore(_data.panel);
+    if (_loads.isNotEmpty && _voltageProblem() == null) {
+      _calculate(silent: true);
+    }
+    _restoring = false;
+  }
+
+  void _remember() {
+    if (_restoring) return;
+    _data
+      ..dimensioner = {
+        'project': _projectController.text,
+        'demand': _demandFactorController.text,
+        'feederLength': _feederLengthController.text,
+        'network': _network,
+        'place': _place,
+        'phases': _phases,
+        'ambient': _ambient,
+        'conductors': _conductorsPerRun,
+        'qdcSize': _qdcSize,
+        'loads': [for (final l in _loads) l.toJson()],
+      }
+      ..panel = _qdcDesign.toJson()
+      ..save();
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _remember();
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _data.flush();
     _qdcDesign.removeListener(_qdcChanged);
     _qdcDesign.dispose();
-    _quote.dispose();
     _tabController.dispose();
     _projectController.dispose();
     _loadNameController.dispose();
@@ -975,8 +1033,25 @@ class _HomePageState extends State<HomePage>
     super.dispose();
   }
 
-  List<int> get _availableVoltages =>
-      _network == '127/220 V' ? [127, 220] : [220, 380];
+  List<int> get _availableVoltages => _voltagesFor(_network, _phases);
+
+  /// Com uma fase só existe a tensão entre fase e neutro.
+  static List<int> _voltagesFor(String network, int phases) {
+    final all = network == '127/220 V' ? [127, 220] : [220, 380];
+    return phases == 1 ? [all.first] : all;
+  }
+
+  /// Circuitos lançados com uma tensão que a rede escolhida não tem.
+  String? _voltageProblem() {
+    final wrong = [
+      for (var i = 0; i < _loads.length; i++)
+        if (!_availableVoltages.contains(_loads[i].voltage))
+          'Q${i + 1} (${_loads[i].voltage} V)',
+    ];
+    return wrong.isEmpty
+        ? null
+        : 'A rede ${_phases == 1 ? 'monofásica ' : ''}$_network só oferece ${_availableVoltages.join(' ou ')} V. Edite a tensão de ${wrong.join(', ')}.';
+  }
 
   double _number(String value, [double fallback = 0]) =>
       parseFiniteElectricalNumber(value) ?? fallback;
@@ -991,23 +1066,12 @@ class _HomePageState extends State<HomePage>
     LoadType.lighting || LoadType.outlet => .95,
   };
 
-  String _groupingLabel(int circuits) => circuits >= 4
-      ? '4 circuitos'
-      : '$circuits circuito${circuits == 1 ? '' : 's'}';
-
-  double _groupingFactor(LoadItem load) {
-    if (!load.applyGrouping) return 1.0;
-    return switch (load.groupingCircuits) {
-      1 => 1.0,
-      2 => .80,
-      3 => .70,
-      _ => .65,
-    };
-  }
+  double _groupingFactor(LoadItem load) =>
+      load.applyGrouping ? groupingFactorFor(load.groupingCircuits) : 1;
 
   String _groupingDescription(LoadItem load) => !load.applyGrouping
       ? 'Conduíte exclusivo neste trecho (Fg = 1,00)'
-      : '${_groupingLabel(load.groupingCircuits)} no mesmo eletroduto (Fg = ${_groupingFactor(load).toStringAsFixed(2)})';
+      : '${groupingLabel(load.groupingCircuits)} no mesmo eletroduto (Fg = ${numberPt(_groupingFactor(load))})';
 
   bool _isInductiveLike(String name) => isInductiveElectricalLoad(name);
 
@@ -1021,13 +1085,10 @@ class _HomePageState extends State<HomePage>
         : 'C';
   }
 
-  // Reference condition: 30 °C. Change this constant when the installation
-  // environment requires a different temperature correction table.
-  static const _temperatureFactor = 1.0;
-  static const _copperResistivity = .0175;
+  double get _temperatureFactor => temperatureFactor(_ambient, Insulation.pvc);
   String _sectionLabel(double value) => value == value.roundToDouble()
       ? value.toStringAsFixed(0)
-      : value.toStringAsFixed(1);
+      : value.toStringAsFixed(1).replaceAll('.', ',');
 
   void _changeNetwork(String? value) {
     if (value == null) return;
@@ -1110,17 +1171,17 @@ class _HomePageState extends State<HomePage>
       text: original.quantity.toString(),
     );
     final powerController = TextEditingController(
-      text: original.power.toString(),
+      text: quantityPt(original.power),
     );
     final lengthController = TextEditingController(
-      text: original.length > 0 ? original.length.toString() : '',
+      text: original.length > 0 ? quantityPt(original.length) : '',
     );
     final powerFactorController = TextEditingController(
-      text: (original.powerFactor * 100).toString(),
+      text: quantityPt(original.powerFactor * 100),
     );
     var type = original.type;
     var voltage = original.voltage;
-    final voltageOptions = _network == '127/220 V' ? [127, 220] : [220, 380];
+    final voltageOptions = _availableVoltages;
     if (!voltageOptions.contains(voltage)) voltage = voltageOptions.first;
     var groupingCircuits = original.groupingCircuits;
     var applyGrouping = original.applyGrouping;
@@ -1177,7 +1238,7 @@ class _HomePageState extends State<HomePage>
                   const SizedBox(height: 10),
                   _field(
                     lengthController,
-                    'Comprimento do circuito (m) — opcional',
+                    'Comprimento (m), se souber',
                     Icons.straighten_rounded,
                     keyboard: const TextInputType.numberWithOptions(
                       decimal: true,
@@ -1196,11 +1257,11 @@ class _HomePageState extends State<HomePage>
                   _dropdown<int>(
                     'Circuitos no mesmo eletroduto',
                     groupingCircuits,
-                    [1, 2, 3, 4],
+                    groupingOptions,
                     (value) => dialogSetState(
                       () => groupingCircuits = value ?? groupingCircuits,
                     ),
-                    _groupingLabel,
+                    groupingLabel,
                   ),
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
@@ -1210,12 +1271,7 @@ class _HomePageState extends State<HomePage>
                     title: const Text('Aplicar fator Fg neste trecho'),
                     subtitle: Text(
                       applyGrouping
-                          ? 'Fg = ${switch (groupingCircuits) {
-                              1 => '1,00',
-                              2 => '0,80',
-                              3 => '0,70',
-                              _ => '0,65',
-                            }}'
+                          ? 'Fg = ${numberPt(groupingFactorFor(groupingCircuits))}'
                           : 'Conduíte exclusivo: Fg = 1,00',
                     ),
                   ),
@@ -1224,10 +1280,7 @@ class _HomePageState extends State<HomePage>
                       alignment: Alignment.centerLeft,
                       child: Text(
                         error!,
-                        style: const TextStyle(
-                          color: Color(0xFFB42318),
-                          fontSize: 12,
-                        ),
+                        style: const TextStyle(color: danger, fontSize: 12),
                       ),
                     ),
                 ],
@@ -1440,24 +1493,36 @@ class _HomePageState extends State<HomePage>
     }
   }
 
-  void _applyPreset(String preset) => setState(() {
-    _loads = _presetLoads(preset);
-    _calculation = null;
-  });
-
-  ConductorChoice _chooseConductor(
-    LoadType type,
-    double fictitiousCurrent, {
-    double minimumSection = 0,
-  }) {
-    final choices = electricalConductorChoices(type);
-    for (final choice in choices) {
-      if (choice.section >= minimumSection &&
-          fictitiousCurrent <= choice.capacity) {
-        return choice;
-      }
+  Future<void> _applyPreset(String preset) async {
+    if (_loads.isNotEmpty &&
+        !await confirm(
+          context,
+          title: 'Trocar os circuitos?',
+          message:
+              'O modelo “$preset” substitui os ${_loads.length} circuitos que já estão lançados.',
+          action: 'Usar o modelo',
+        )) {
+      return;
     }
-    return choices.last;
+    if (!mounted) return;
+    setState(() {
+      // Em rede 220/380 V, as cargas do modelo ficam entre fase e neutro.
+      _loads = [
+        for (final l in _presetLoads(preset))
+          _network == '127/220 V'
+              ? l
+              : LoadItem(
+                  type: l.type,
+                  name: l.name,
+                  quantity: l.quantity,
+                  power: l.power,
+                  voltage: 220,
+                  length: l.length,
+                  powerFactor: l.powerFactor,
+                ),
+      ];
+      _calculation = null;
+    });
   }
 
   ProtectionChoice _selectProtection(
@@ -1492,7 +1557,13 @@ class _HomePageState extends State<HomePage>
     return best;
   }
 
-  void _calculate() {
+  void _calculate({bool silent = false}) {
+    final problem = _voltageProblem();
+    if (problem != null) {
+      setState(() => _calculation = null);
+      notify(context, problem);
+      return;
+    }
     if (_loads.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1508,7 +1579,9 @@ class _HomePageState extends State<HomePage>
         ? 0.0
         : _number(_feederLengthController.text, -1);
     if (demandFactor == null || feederLength < 0) {
-      setState(() => _calculation = null);
+      _calculation = null;
+      if (silent) return;
+      setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -1532,7 +1605,21 @@ class _HomePageState extends State<HomePage>
       final fictitiousCurrent =
           designCurrent / (groupingFactor * _temperatureFactor);
       final protection = _selectProtection(load, designCurrent, groupingFactor);
-      final conductor = protection.conductor;
+      const maxDrop = 4.0;
+      double drop(ConductorChoice c) => voltageDropVolts(
+        current: designCurrent,
+        length: load.length,
+        section: c.section,
+      );
+      // Primeiro a corrente; depois a seção sobe até a queda caber em 4%.
+      var conductor = protection.conductor;
+      if (protection.valid) {
+        for (final c in electricalConductorChoices(load.type)) {
+          if (c.section < protection.conductor.section) continue;
+          conductor = c;
+          if (drop(c) / load.voltage * 100 <= maxDrop) break;
+        }
+      }
       final correctedCapacity =
           conductor.capacity * groupingFactor * _temperatureFactor;
       final lineToLine = _isLineToLine(load.voltage) && _phases > 1;
@@ -1549,14 +1636,10 @@ class _HomePageState extends State<HomePage>
       final phase = phaseNumbers.length == 2
           ? 'F${phaseNumbers[0]}-F${phaseNumbers[1]}'
           : 'F${phaseNumbers.single}';
-      final voltageDropVolts = load.length > 0
-          ? designCurrent *
-                (2 * load.length * _copperResistivity / conductor.section)
-          : null;
-      final voltageDropPercent = voltageDropVolts == null
+      final dropVolts = load.length > 0 ? drop(conductor) : null;
+      final voltageDropPercent = dropVolts == null
           ? null
-          : voltageDropVolts / load.voltage * 100;
-      const maxDrop = 4.0;
+          : dropVolts / load.voltage * 100;
       final curve = _curveFor(load);
       final kitchenService =
           load.type == LoadType.outlet &&
@@ -1578,7 +1661,7 @@ class _HomePageState extends State<HomePage>
           exclusiveProtection != null &&
           exclusiveProtection.valid &&
           exclusiveProtection.conductor.section <= 2.5 &&
-          conductor.section > 2.5;
+          protection.conductor.section > 2.5;
       results.add(
         CircuitResult(
           load: load,
@@ -1596,7 +1679,8 @@ class _HomePageState extends State<HomePage>
           temperatureFactor: _temperatureFactor,
           fictitiousCurrent: fictitiousCurrent,
           voltageDropPercent: voltageDropPercent,
-          voltageDropVolts: voltageDropVolts,
+          voltageDropVolts: dropVolts,
+          raisedByVoltageDrop: conductor.section > protection.conductor.section,
           conductorAdequate:
               protection.valid && designCurrent <= correctedCapacity,
           voltageDropAdequate:
@@ -1622,75 +1706,105 @@ class _HomePageState extends State<HomePage>
       0,
       (max, value) => math.max(max, value).toDouble(),
     );
-    final feederConductor = _chooseConductor(
-      LoadType.equipment,
-      feederCurrent / .65,
+    final feeder = selectFeeder(
+      feederCurrent,
+      phases: _phases,
+      temperatureFactor: _temperatureFactor,
     );
-
     final feederVoltage = _network == '127/220 V' ? 127 : 220;
-    final feederVoltageDropVolts = feederLength > 0
-        ? feederCurrent *
-              (2 * feederLength * _copperResistivity / feederConductor.section)
+    // Ida e volta pela fase mais carregada: hipótese conservadora.
+    final feederVoltageDropVolts = feederLength > 0 && feeder != null
+        ? voltageDropVolts(
+            current: feederCurrent,
+            length: feederLength,
+            section: feeder.$1.section,
+          )
         : null;
     final feederVoltageDropPercent = feederVoltageDropVolts == null
         ? null
         : feederVoltageDropVolts / feederVoltage * 100;
-    setState(
-      () => _calculation = Calculation(
-        results,
-        phaseLoads,
-        demandFactor: demandFactor,
-        feederCurrent: feederCurrent,
-        feederConductor: feederConductor,
-        feederVoltageDropPercent: feederVoltageDropPercent,
-        feederVoltageDropVolts: feederVoltageDropVolts,
-      ),
+    _calculation = Calculation(
+      results,
+      phaseLoads,
+      demandFactor: demandFactor,
+      feederCurrent: feederCurrent,
+      feederConductor: feeder?.$1,
+      feederBreaker: feeder?.$2,
+      feederVoltageDropPercent: feederVoltageDropPercent,
+      feederVoltageDropVolts: feederVoltageDropVolts,
     );
-    // Only assign a model to initially unspecified circuit pieces. Never
-    // overwrite a user's later model selection or move edited components.
+    if (silent) return;
+    setState(() {});
+  }
+
+  /// Desenha o quadro a partir dos circuitos calculados.
+  Future<void> _buildPanel() async {
+    final calculation = _calculation;
+    if (calculation == null) {
+      notify(
+        context,
+        'Lance e calcule os circuitos no Dimensionador primeiro.',
+      );
+      return;
+    }
+    if (_qdcDesign.devices.isNotEmpty &&
+        !await confirm(
+          context,
+          title: 'Refazer o quadro?',
+          message:
+              'O desenho atual será trocado pelos circuitos calculados. Desfazer traz o desenho anterior de volta.',
+          action: 'Refazer o quadro',
+        )) {
+      return;
+    }
+    if (!mounted) return;
+    _qdcDesign.rebuild([for (final c in calculation.circuits) c.load.name]);
+    final poles = _phases;
+    final general = calculation.feederBreaker;
+    if (general != null) {
+      _qdcDesign.setPart('main', catalogPart('dj-${poles}p-$general-c'));
+    }
     var module = 0;
     var row = 0;
-    for (final result in results) {
+    for (final result in calculation.circuits) {
       if (module + result.poles > railModules) {
         module = 0;
         row++;
       }
       final id = 'circuit-${result.index - 1}';
-      if (result.breaker > 0 &&
-          _qdcDesign.device(id)?.partId == null &&
-          _qdcDesign.device(id) != null) {
-        _qdcDesign.replaceDevice(
+      if (result.breaker > 0) {
+        _qdcDesign.setPart(
           id,
           catalogPart(
             'dj-${result.poles}p-${result.breaker}-${result.breakerCurve.toLowerCase()}',
           ),
         );
-        _qdcDesign.move(
-          id,
-          Offset(railStart + module * moduleWidth, 492 + row * 260.0),
-        );
       }
+      _qdcDesign.move(
+        id,
+        Offset(railStart + module * moduleWidth, 492 + row * 260.0),
+      );
       module += result.poles;
     }
+    if (_qdcModules > 12) setState(() => _qdcSize = '24 módulos');
+    if (mounted) notify(context, 'Quadro montado com os circuitos calculados.');
   }
 
   List<MaterialInput> _dimensionerMaterials() {
     final result = <MaterialInput>[];
     for (final circuit in _calculation?.circuits ?? <CircuitResult>[]) {
-      final section = _sectionLabel(circuit.conductor.section);
-      final cable = catalogPart('cabo-$section');
+      final cable = cablePart(circuit.conductor.section);
       result.add(
         MaterialInput(
           id: cable.id,
           name: cable.name,
           unit: 'm',
-          quantity: circuit.load.length * _quote.conductorsPerRun,
-          price: 0,
+          quantity: circuit.load.length * _conductorsPerRun,
           additive: true,
           pending: circuit.load.length <= 0,
           note: circuit.load.length <= 0
-              ? 'Comprimento não informado; preencher na aba Orçamento antes de comprar.'
-              : 'Percurso × ${_quote.conductorsPerRun} condutores; revisar PE, retornos e perdas.',
+              ? 'Comprimento não informado.'
+              : 'Percurso × $_conductorsPerRun condutores; revisar PE, retornos e perdas.',
         ),
       );
       if (circuit.breaker > 0) {
@@ -1703,7 +1817,6 @@ class _HomePageState extends State<HomePage>
             name: breaker.name,
             unit: breaker.unit,
             quantity: 1,
-            price: 0,
             note: 'Circuito calculado; conferir especificação e coordenação.',
           ),
         );
@@ -1714,7 +1827,6 @@ class _HomePageState extends State<HomePage>
             name: 'Disjuntor comercial não atende Q${circuit.index}',
             unit: 'un.',
             quantity: 1,
-            price: 0,
             pending: true,
             note:
                 'Nenhum In comercial coube em Ib ≤ In ≤ Iz·Fg·Ft; revisar método, agrupamento e seção do alimentador.',
@@ -1730,7 +1842,6 @@ class _HomePageState extends State<HomePage>
           name: '${drPart.name} (sugestão para circuitos com DR)',
           unit: drPart.unit,
           quantity: _calculation!.circuits.any((c) => c.needsDr) ? 1 : 0,
-          price: 0,
           pending: !_calculation!.circuits.any((c) => c.needsDr),
           note:
               'Avaliar IDR geral ou por grupo; confirmar esquema, polos, corrente e coordenação com o projeto.',
@@ -1743,7 +1854,6 @@ class _HomePageState extends State<HomePage>
           name: '${dps.name} (sugestão)',
           unit: dps.unit,
           quantity: _phases == 1 ? 1 : _phases.toDouble(),
-          price: 0,
           note:
               'Confirmar classe, Uc, quantidade de polos e esquema de aterramento conforme tensão e concessionária.',
         ),
@@ -1754,7 +1864,6 @@ class _HomePageState extends State<HomePage>
           name: 'Terminais e identificação dos circuitos (kit a detalhar)',
           unit: 'kit',
           quantity: _calculation!.circuits.length.toDouble(),
-          price: 0,
           note:
               'Detalhar composição e preço; não duplicar barras e acessórios já discriminados no QDC.',
         ),
@@ -1778,7 +1887,6 @@ class _HomePageState extends State<HomePage>
           name: name ?? part.name,
           unit: part.unit,
           quantity: quantity,
-          price: 0,
           note: note,
         ),
       );
@@ -1812,21 +1920,19 @@ class _HomePageState extends State<HomePage>
                 : '${device.label} - especificar modelo',
             unit: 'un.',
             quantity: 1,
-            price: 0,
             note: 'Confirmar modelo, função e preço da peça desenhada.',
           ),
         );
       }
     }
     for (final wire in _qdcDesign.wires) {
-      final part = catalogPart('cabo-${_sectionLabel(wire.section)}');
+      final part = cablePart(wire.section);
       result.add(
         MaterialInput(
           id: part.id,
           name: part.name,
           unit: 'm',
           quantity: wire.lengthMeters,
-          price: 0,
           additive: true,
           pending: wire.lengthMeters == 0,
           note: wire.lengthMeters == 0
@@ -1842,12 +1948,17 @@ class _HomePageState extends State<HomePage>
       .where((d) => d.modular)
       .fold<int>(0, (n, d) => n + d.poles);
 
-  void _syncBudget() {
-    _quote.synchronize(_dimensionerMaterials(), _qdcMaterials(), notify: false);
-  }
+  Map<String, List<MaterialInput>> _materialSources() => {
+    'Do dimensionamento': mergeMaterials(
+      _dimensionerMaterials()
+          .where((m) => m.quantity > 0 || m.pending)
+          .toList(),
+    ),
+    'Do quadro desenhado': mergeMaterials(_qdcMaterials()),
+  };
 
   void _qdcChanged() {
-    if (mounted) setState(_syncBudget);
+    if (mounted) setState(() {});
   }
 
   Future<bool> _confirmClear({
@@ -1868,7 +1979,8 @@ class _HomePageState extends State<HomePage>
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFB42318),
+              backgroundColor: danger,
+              foregroundColor: navy,
             ),
             child: Text(confirmLabel),
           ),
@@ -1916,10 +2028,15 @@ class _HomePageState extends State<HomePage>
     ).showSnackBar(const SnackBar(content: Text('Montagem do QDC apagada.')));
   }
 
-  void _openBudget([QdcPart? part]) {
-    _syncBudget();
-    _tabController.animateTo(3);
-  }
+  void _openBudget([QdcPart? part]) => _tabController.animateTo(_budgetTab);
+
+  void _openSettings() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) =>
+          SettingsPage(data: _data, onRestored: () => setState(_restore)),
+    ),
+  );
 
   void _openReference(bool guide) {
     Navigator.push<void>(
@@ -1935,22 +2052,43 @@ class _HomePageState extends State<HomePage>
 
   @override
   Widget build(BuildContext context) {
-    _syncBudget();
+    final narrow = MediaQuery.sizeOf(context).width < 620;
     return Scaffold(
       appBar: AppBar(
+        titleSpacing: 16,
+        title: const Row(
+          children: [
+            Image(image: AssetImage('assets/ms-icon.png'), width: 36),
+            SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('EletroDimensiona'),
+                  ),
+                  Text(
+                    'MS Elétrica & Tech',
+                    style: TextStyle(
+                      fontFamily: 'Roboto',
+                      fontWeight: FontWeight.w400,
+                      fontSize: 12,
+                      color: muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
         actions: [
-          TextButton.icon(
-            key: const ValueKey('wallbox'),
-            onPressed: _openInspection,
-            style: TextButton.styleFrom(
-              foregroundColor: yellow,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-            ),
-            icon: const Icon(Icons.ev_station_outlined, size: 20),
-            label: const Text(
-              'Wallbox',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
+          _SaveBadge(data: _data),
+          IconButton(
+            key: const ValueKey('settings'),
+            tooltip: 'Ajustes e backup',
+            onPressed: _openSettings,
+            icon: const Icon(Icons.settings_outlined),
           ),
           PopupMenuButton<String>(
             tooltip: 'Apostila e verificações',
@@ -1961,72 +2099,73 @@ class _HomePageState extends State<HomePage>
             ],
           ),
         ],
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                'EletroDimensiona',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ),
-            Text(
-              'MS Elétrica & Tech',
-              style: TextStyle(fontSize: 11, color: Colors.white70),
-            ),
-          ],
-        ),
         bottom: TabBar(
+          controller: _tabController,
+          isScrollable: narrow,
+          tabAlignment: narrow ? TabAlignment.start : TabAlignment.fill,
+          labelPadding: EdgeInsets.symmetric(horizontal: narrow ? 12 : 2),
           labelStyle: const TextStyle(
-            fontSize: 11,
+            fontFamily: displayFont,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+          ),
+          unselectedLabelStyle: const TextStyle(
+            fontFamily: displayFont,
+            fontSize: 12.5,
             fontWeight: FontWeight.w600,
           ),
-          unselectedLabelStyle: const TextStyle(fontSize: 11),
-          isScrollable: MediaQuery.sizeOf(context).width < 480,
-          tabAlignment: MediaQuery.sizeOf(context).width < 480
-              ? TabAlignment.start
-              : TabAlignment.fill,
-          labelPadding: EdgeInsets.symmetric(
-            horizontal: MediaQuery.sizeOf(context).width < 480
-                ? (MediaQuery.sizeOf(context).width - 240).clamp(70, 220) / 10
-                : 2,
-          ),
-          controller: _tabController,
-          indicatorColor: yellow,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white60,
+          indicatorColor: blue,
+          indicatorWeight: 3,
+          indicatorSize: TabBarIndicatorSize.tab,
+          dividerColor: line,
+          labelColor: blue,
+          unselectedLabelColor: muted,
           tabs: const [
             Tab(icon: Icon(Icons.tune_rounded), text: 'Dimensionador'),
             Tab(icon: Icon(Icons.dashboard_customize_rounded), text: 'QDC'),
-            Tab(icon: Icon(Icons.person_outline), text: 'Cliente'),
+            Tab(icon: Icon(Icons.people_alt_outlined), text: 'Clientes'),
             Tab(icon: Icon(Icons.receipt_long_rounded), text: 'Orçamento'),
+            Tab(icon: Icon(Icons.ev_station_outlined), text: 'Wallbox'),
             Tab(icon: Icon(Icons.menu_book_rounded), text: 'Guia 25'),
           ],
         ),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 960),
-          child: TabBarView(
-            controller: _tabController,
-            children: [
-              _dimensionerView(),
-              _qdcView(),
-              ClientPage(quote: _quote),
-              BudgetPage(
-                controller: _quote,
-                catalog: qdcCatalog,
-                hasCalculation: _calculation != null,
-                onOpenClient: () => _tabController.animateTo(2),
-                onConductorsChanged: (value) => setState(() {
-                  _quote.conductorsPerRun = value;
-                }),
+      body: Stack(
+        children: [
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: CircuitPainter(opacity: .13, seed: 19),
+                ),
               ),
-              const ResidentialGuidePage(),
-            ],
+            ),
           ),
-        ),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: TabBarView(
+                controller: _tabController,
+                children: [
+                  _dimensionerView(),
+                  _qdcView(),
+                  ClientsPage(
+                    data: _data,
+                    onQuote: _openBudget,
+                    onWallbox: () => _tabController.animateTo(_wallboxTab),
+                  ),
+                  BudgetPage(
+                    data: _data,
+                    onSettings: _openSettings,
+                    materialSources: _materialSources,
+                  ),
+                  WallboxPage(data: _data, onQuote: _openBudget),
+                  const ResidentialGuidePage(),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2072,55 +2211,13 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Widget _heroCard() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [navy, navy2]),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'DIMENSIONE COM CLAREZA',
-            style: TextStyle(
-              color: yellow,
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 1.1,
-            ),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Transforme cargas em uma lista de circuitos pronta para revisar.',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              height: 1.1,
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'A corrente considera fator de potência por circuito, balanceamento de fases, agrupamento e queda de tensão.',
-            style: TextStyle(color: Colors.white70, height: 1.4),
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _darkTag('Condutor'),
-              _darkTag('Disjuntor'),
-              _darkTag('Fases'),
-              _darkTag('Materiais'),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _heroCard() => const TechHeader(
+    icon: Icons.tune_rounded,
+    label: 'Dimensionador',
+    title: 'Dos aparelhos ao cabo e disjuntor',
+    subtitle:
+        'Lance as cargas, calcule e confira. A conta considera fator de potência, agrupamento, temperatura e queda de tensão com o cabo quente.',
+  );
 
   Widget _projectCard() {
     return _card(
@@ -2136,7 +2233,6 @@ class _HomePageState extends State<HomePage>
             controller: _projectController,
             maxLength: 180,
             decoration: const InputDecoration(labelText: 'Nome do projeto'),
-            onChanged: (v) => _quote.project = v,
           ),
           const SizedBox(height: 12),
           LayoutBuilder(
@@ -2167,6 +2263,9 @@ class _HomePageState extends State<HomePage>
                       [1, 2, 3],
                       (v) => setState(() {
                         _phases = v ?? 2;
+                        if (!_availableVoltages.contains(_voltage)) {
+                          _voltage = _availableVoltages.first;
+                        }
                         _calculation = null;
                       }),
                       (v) => switch (v) {
@@ -2174,6 +2273,29 @@ class _HomePageState extends State<HomePage>
                         2 => 'Bifásico',
                         _ => 'Trifásico',
                       },
+                    ),
+                  ),
+                  SizedBox(
+                    width: width,
+                    child: _dropdown<int>(
+                      'Temperatura ambiente',
+                      _ambient,
+                      ambientTemperatures,
+                      (v) => setState(() {
+                        _ambient = v ?? 30;
+                        _calculation = null;
+                      }),
+                      (v) => '$v °C',
+                    ),
+                  ),
+                  SizedBox(
+                    width: width,
+                    child: _dropdown<int>(
+                      'Condutores por circuito',
+                      _conductorsPerRun,
+                      [1, 2, 3, 4, 5],
+                      (v) => setState(() => _conductorsPerRun = v ?? 3),
+                      (v) => v == 1 ? '1 condutor' : '$v condutores',
                     ),
                   ),
                   SizedBox(
@@ -2195,14 +2317,16 @@ class _HomePageState extends State<HomePage>
             _demandFactorController,
             'Fator de demanda do alimentador (%)',
             Icons.assessment_outlined,
+            onChanged: (_) => setState(() => _calculation = null),
             keyboard: const TextInputType.numberWithOptions(decimal: true),
             hint: '100 = sem redução; confirme com a norma/concessionária',
           ),
           const SizedBox(height: 12),
           _field(
             _feederLengthController,
-            'Comprimento do alimentador geral (m) — opcional',
+            'Alimentador geral (m), se souber',
             Icons.swap_vert_rounded,
+            onChanged: (_) => setState(() => _calculation = null),
             keyboard: const TextInputType.numberWithOptions(decimal: true),
             hint: 'Usado para verificar o limite orientativo de 2%',
           ),
@@ -2213,7 +2337,7 @@ class _HomePageState extends State<HomePage>
           ),
           const SizedBox(height: 6),
           const Text(
-            'Base térmica: método B1, cobre/PVC, dois condutores carregados e 30 °C. Para outra maneira de instalar, quantidade de condutores ou temperatura, revise a tabela correspondente da NBR 5410.',
+            'Base: cabo de cobre com isolação de PVC em eletroduto (método B1), pelas tabelas 36, 40 e 42 da NBR 5410. Para outro cabo ou outra forma de instalar, revise com a tabela correspondente.',
             style: TextStyle(fontSize: 12, color: muted, height: 1.35),
           ),
         ],
@@ -2327,7 +2451,7 @@ class _HomePageState extends State<HomePage>
                     width: width,
                     child: _field(
                       _lengthController,
-                      'Comprimento do circuito (m) — opcional',
+                      'Comprimento (m), se souber',
                       Icons.straighten_rounded,
                       keyboard: const TextInputType.numberWithOptions(
                         decimal: true,
@@ -2352,11 +2476,11 @@ class _HomePageState extends State<HomePage>
                     child: _dropdown<int>(
                       'Circuitos no mesmo eletroduto',
                       _groupingCircuits,
-                      [1, 2, 3, 4],
+                      groupingOptions,
                       (value) => setState(
                         () => _groupingCircuits = value ?? _groupingCircuits,
                       ),
-                      _groupingLabel,
+                      groupingLabel,
                     ),
                   ),
                 ],
@@ -2373,12 +2497,7 @@ class _HomePageState extends State<HomePage>
             ),
             subtitle: Text(
               _applyGrouping
-                  ? 'Tabela 42: ${_groupingLabel(_groupingCircuits)} > Fg ${switch (_groupingCircuits) {
-                      1 => '1,00',
-                      2 => '0,80',
-                      3 => '0,70',
-                      _ => '0,65',
-                    }}.'
+                  ? 'Tabela 42: ${groupingLabel(_groupingCircuits)} > Fg ${numberPt(groupingFactorFor(_groupingCircuits))}.'
                   : 'Conduíte exclusivo: Fg = 1,00. Use somente se todo o trecho for exclusivo.',
               style: const TextStyle(fontSize: 12, color: muted),
             ),
@@ -2388,8 +2507,8 @@ class _HomePageState extends State<HomePage>
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: _loadType == LoadType.specific || _loadType == LoadType.tue
-                  ? const Color(0xFFFFF8DD)
-                  : const Color(0xFFEAF7F1),
+                  ? yellowTint
+                  : greenTint,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
@@ -2402,7 +2521,7 @@ class _HomePageState extends State<HomePage>
                   color:
                       _loadType == LoadType.specific ||
                           _loadType == LoadType.tue
-                      ? const Color(0xFF9A6B00)
+                      ? yellow
                       : green,
                   size: 20,
                 ),
@@ -2431,7 +2550,7 @@ class _HomePageState extends State<HomePage>
               label: const Text('Adicionar circuito'),
               style: FilledButton.styleFrom(
                 backgroundColor: green,
-                foregroundColor: Colors.white,
+                foregroundColor: navy,
                 padding: const EdgeInsets.symmetric(vertical: 15),
               ),
             ),
@@ -2474,7 +2593,7 @@ class _HomePageState extends State<HomePage>
               label: const Text('Dimensionar projeto'),
               style: FilledButton.styleFrom(
                 backgroundColor: blue,
-                foregroundColor: Colors.white,
+                foregroundColor: navy,
                 padding: const EdgeInsets.symmetric(vertical: 15),
               ),
             ),
@@ -2525,7 +2644,7 @@ class _HomePageState extends State<HomePage>
                   ),
                 ),
                 Text(
-                  '${loadTypeLabel(load.type)}  •  ${load.quantity} x ${load.power.toStringAsFixed(0)} W  •  ${load.voltage} V',
+                  '${loadTypeLabel(load.type)}  •  ${load.quantity} x ${numberPt(load.power, 0)} W  •  ${load.voltage} V',
                   style: const TextStyle(fontSize: 12, color: muted),
                 ),
                 Text(
@@ -2544,10 +2663,7 @@ class _HomePageState extends State<HomePage>
           ),
           IconButton(
             onPressed: () => _removeLoad(index),
-            icon: const Icon(
-              Icons.delete_outline_rounded,
-              color: Color(0xFFB42318),
-            ),
+            icon: const Icon(Icons.delete_outline_rounded, color: danger),
           ),
         ],
       ),
@@ -2583,51 +2699,65 @@ class _HomePageState extends State<HomePage>
             children: [
               _metric(
                 'Potência instalada',
-                '${totalPower.toStringAsFixed(0)} W',
+                '${numberPt(totalPower, 0)} W',
                 Icons.bolt_rounded,
               ),
               _metric(
                 'Alimentador (demanda)',
-                '${calculation.feederCurrent.toStringAsFixed(1)} A',
+                '${numberPt(calculation.feederCurrent, 1)} A',
                 Icons.speed_rounded,
               ),
               _metric(
                 'Maior fase',
-                '${maxPhase.toStringAsFixed(1)} A',
+                '${numberPt(maxPhase, 1)} A',
                 Icons.balance_rounded,
               ),
               if (calculation.phaseLoads.length > 1)
                 _metric(
                   'Desbalanceamento',
-                  '${(maxPhase - minPhase).toStringAsFixed(1)} A',
+                  '${numberPt(maxPhase - minPhase, 1)} A',
                   Icons.compare_arrows_rounded,
                 ),
             ],
           ),
           const SizedBox(height: 8),
           Text(
-            'Distribuição: ${calculation.phaseLoads.entries.map((e) => 'F${e.key} ${e.value.toStringAsFixed(1)} A').join('  •  ')}  •  demanda ${(calculation.demandFactor * 100).toStringAsFixed(0)}%',
+            'Distribuição: ${calculation.phaseLoads.entries.map((e) => 'F${e.key} ${numberPt(e.value, 1)} A').join('  •  ')}  •  demanda ${numberPt(calculation.demandFactor * 100, 0)}%',
             style: const TextStyle(fontSize: 12, color: muted),
           ),
           const SizedBox(height: 8),
-          if (calculation.feederVoltageDropPercent != null)
+          if (calculation.feederConductor == null)
+            const Notice(
+              'Nenhum cabo e disjuntor da lista atendem ao alimentador. É caso de projeto: não use este resultado.',
+              color: danger,
+            )
+          else ...[
             Text(
-              'Alimentador indicativo: ${_sectionLabel(calculation.feederConductor.section)} mm²  •  queda ${calculation.feederVoltageDropPercent!.toStringAsFixed(1)}% (${calculation.feederVoltageDropVolts!.toStringAsFixed(1)} V) — limite orientativo 2%.',
-              style: TextStyle(
-                fontSize: 12,
-                color: calculation.feederVoltageDropPercent! <= 2
-                    ? green
-                    : const Color(0xFFB42318),
-                fontWeight: FontWeight.w700,
-              ),
+              'Alimentador em eletroduto próprio: cabo de ${_sectionLabel(calculation.feederConductor!.section)} mm² e geral de ${calculation.feederBreaker} A. O padrão de entrada segue a tabela da Cemig.',
+              style: const TextStyle(fontSize: 13, color: ink, height: 1.35),
             ),
+            if (calculation.feederVoltageDropPercent != null)
+              Text(
+                'Queda no alimentador: ${numberPt(calculation.feederVoltageDropPercent!, 1)}% (${numberPt(calculation.feederVoltageDropVolts!, 1)} V). Limite orientativo de 2%.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: calculation.feederVoltageDropPercent! <= 2
+                      ? green
+                      : danger,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+          ],
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
-              onPressed: _openBudget,
-              icon: const Icon(Icons.account_balance_rounded),
-              label: const Text('Ver orçamento automático'),
+              onPressed: () {
+                _tabController.animateTo(1);
+                _buildPanel();
+              },
+              icon: const Icon(Icons.dashboard_customize_rounded),
+              label: const Text('Montar o quadro com estes circuitos'),
             ),
           ),
           const SizedBox(height: 14),
@@ -2646,11 +2776,9 @@ class _HomePageState extends State<HomePage>
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: adequate ? const Color(0xFFF1FBF6) : const Color(0xFFFFF3F1),
+        color: adequate ? greenTint : redTint,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: adequate ? const Color(0xFFB7E4CD) : const Color(0xFFF2B8B5),
-        ),
+        border: Border.all(color: adequate ? green : danger),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2680,35 +2808,42 @@ class _HomePageState extends State<HomePage>
               ),
               _resultPill(
                 'DJ',
-                '${result.breaker} A curva ${result.breakerCurve}',
+                result.breaker > 0
+                    ? '${result.breaker} A curva ${result.breakerCurve}'
+                    : 'Nenhum atende',
               ),
               _resultPill('Polos', '${result.poles}P'),
               _resultPill('Fase', result.phase),
-              _resultPill(
-                'Projeto',
-                '${result.designCurrent.toStringAsFixed(1)} A',
-              ),
+              _resultPill('Projeto', '${numberPt(result.designCurrent, 1)} A'),
               _resultPill(
                 "I' / Iz",
-                "${result.fictitiousCurrent.toStringAsFixed(1)} / ${result.conductor.capacity.toStringAsFixed(1)} A",
+                "${numberPt(result.fictitiousCurrent, 1)} / ${numberPt(result.conductor.capacity, 1)} A",
               ),
               _resultPill(
                 'Fg × Ft',
-                '${result.groupingFactor.toStringAsFixed(2)} × ${result.temperatureFactor.toStringAsFixed(2)}',
+                '${numberPt(result.groupingFactor, 2)} × ${numberPt(result.temperatureFactor, 2)}',
               ),
               _resultPill(
                 'Agrupamento',
                 result.load.applyGrouping
-                    ? _groupingLabel(result.load.groupingCircuits)
+                    ? groupingLabel(result.load.groupingCircuits)
                     : 'Exclusivo',
               ),
             ],
           ),
           const SizedBox(height: 8),
           Text(
-            '${result.totalPower.toStringAsFixed(0)} W em ${result.load.voltage} V  •  ${result.current.toStringAsFixed(1)} A com FP ${(result.load.powerFactor * 100).toStringAsFixed(0)}%  •  ${result.load.length > 0 ? '${result.load.length.toStringAsFixed(0)} m' : 'comprimento pendente'}',
+            '${numberPt(result.totalPower, 0)} W em ${result.load.voltage} V  •  ${numberPt(result.current, 1)} A com FP ${numberPt(result.load.powerFactor * 100, 0)}%  •  ${result.load.length > 0 ? '${numberPt(result.load.length, 0)} m' : 'comprimento pendente'}',
             style: const TextStyle(fontSize: 12, color: muted),
           ),
+          if (result.raisedByVoltageDrop)
+            Padding(
+              padding: const EdgeInsets.only(top: 7),
+              child: Text(
+                'O cabo subiu para ${_sectionLabel(result.conductor.section)} mm² por causa da queda de tensão nos ${numberPt(result.load.length, 0)} m.',
+                style: const TextStyle(fontSize: 13, color: blue),
+              ),
+            ),
           if (!result.conductorAdequate)
             const Padding(
               padding: EdgeInsets.only(top: 7),
@@ -2716,7 +2851,7 @@ class _HomePageState extends State<HomePage>
                 "Atenção: Ib/(Fg × Ft) supera Iz ou a capacidade corrigida do cabo. Revise agrupamento, método e seção.",
                 style: TextStyle(
                   fontSize: 12,
-                  color: Color(0xFFB42318),
+                  color: danger,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2725,10 +2860,10 @@ class _HomePageState extends State<HomePage>
             Padding(
               padding: const EdgeInsets.only(top: 7),
               child: Text(
-                'Queda de tensão ${result.voltageDropPercent!.toStringAsFixed(1)}% (${result.voltageDropVolts!.toStringAsFixed(1)} V): acima do limite de 4% do circuito.',
+                'Queda de tensão ${numberPt(result.voltageDropPercent!, 1)}% (${numberPt(result.voltageDropVolts!, 1)} V): acima do limite de 4% do circuito.',
                 style: const TextStyle(
                   fontSize: 12,
-                  color: Color(0xFFB42318),
+                  color: danger,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2737,10 +2872,10 @@ class _HomePageState extends State<HomePage>
             Padding(
               padding: const EdgeInsets.only(top: 7),
               child: Text(
-                'Recomendação: cargas térmicas elevadas em 127 V exigem cabos de grande bitola e sobrecarregam uma única fase. Sugere-se a ligação em 220 V (Fase-Fase) para reduzir a corrente nominal e equilibrar o quadro. Para ${result.totalPower.toStringAsFixed(0)} W, são aproximadamente ${(result.totalPower / 127).toStringAsFixed(1)} A em 127 V contra ${(result.totalPower / 220).toStringAsFixed(1)} A em 220 V.',
+                'Recomendação: cargas térmicas elevadas em 127 V exigem cabos de grande bitola e sobrecarregam uma única fase. Sugere-se a ligação em 220 V (Fase-Fase) para reduzir a corrente nominal e equilibrar o quadro. Para ${numberPt(result.totalPower, 0)} W, são aproximadamente ${numberPt(result.totalPower / 127, 1)} A em 127 V contra ${numberPt(result.totalPower / 220, 1)} A em 220 V.',
                 style: const TextStyle(
                   fontSize: 12,
-                  color: Color(0xFF8A6200),
+                  color: yellow,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2752,7 +2887,7 @@ class _HomePageState extends State<HomePage>
                 'Atenção: a NBR 5410 recomenda circuitos terminais independentes para cozinha/copa e área de serviço/lavanderia; evite agrupá-los em um único circuito de TUG.',
                 style: TextStyle(
                   fontSize: 12,
-                  color: Color(0xFF8A6200),
+                  color: yellow,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2764,7 +2899,7 @@ class _HomePageState extends State<HomePage>
                 'Aviso: Este circuito requer condutor de ${_sectionLabel(result.conductor.section)} mm² devido ao agrupamento no eletroduto. Avalie desmembrar a carga e revisar o agrupamento de cada trecho; recalcule os novos circuitos antes de adotar 2,5 mm².',
                 style: const TextStyle(
                   fontSize: 12,
-                  color: Color(0xFF8A6200),
+                  color: yellow,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2776,7 +2911,7 @@ class _HomePageState extends State<HomePage>
                 'Prever avaliação de DR conforme o ambiente, circuito e projeto.',
                 style: TextStyle(
                   fontSize: 12,
-                  color: navy2,
+                  color: ink,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2798,7 +2933,7 @@ class _HomePageState extends State<HomePage>
         children: [
           _cardTitle(
             'Lista preliminar de materiais',
-            'Mesma base do orçamento. Cabos: percurso × ${_quote.conductorsPerRun} condutores (ajustável na aba Orçamento).',
+            'Só entra no orçamento se você mandar. Cabos: percurso × $_conductorsPerRun condutores.',
           ),
           const SizedBox(height: 10),
           for (final entry in totals.entries)
@@ -2812,7 +2947,7 @@ class _HomePageState extends State<HomePage>
               ),
               title: Text(entry.key, style: const TextStyle(fontSize: 13)),
               trailing: Text(
-                '${numberPt(entry.value)} ${materials.firstWhere((m) => m.name == entry.key).unit}',
+                '${quantityPt(entry.value)} ${materials.firstWhere((m) => m.name == entry.key).unit}',
                 style: const TextStyle(fontWeight: FontWeight.w800),
               ),
             ),
@@ -2879,7 +3014,8 @@ class _HomePageState extends State<HomePage>
         _introBanner(
           Icons.dashboard_customize_rounded,
           'Montador de QDC',
-          'Peças e fios livres. O orçamento acompanha a montagem automaticamente.',
+          'Desenhe o quadro',
+          'Monte peça por peça ou parta dos circuitos calculados. O desenho fica salvo.',
         ),
         Align(
           alignment: Alignment.centerRight,
@@ -2893,6 +3029,13 @@ class _HomePageState extends State<HomePage>
           ),
         ),
         const SizedBox(height: 14),
+        FilledButton.icon(
+          key: const ValueKey('build-panel'),
+          onPressed: _buildPanel,
+          icon: const Icon(Icons.auto_fix_high),
+          label: const Text('Montar com os circuitos calculados'),
+        ),
+        const SizedBox(height: 12),
         _card(
           _dropdown<String>(
             'Tamanho do QDC',
@@ -2910,7 +3053,7 @@ class _HomePageState extends State<HomePage>
             style: TextStyle(
               fontSize: 12,
               color: _qdcModules > (_qdcSize == '12 módulos' ? 12 : 24)
-                  ? const Color(0xFF9A3412)
+                  ? yellow
                   : muted,
             ),
           ),
@@ -2927,7 +3070,7 @@ class _HomePageState extends State<HomePage>
         OutlinedButton.icon(
           onPressed: _openBudget,
           icon: const Icon(Icons.receipt_long),
-          label: const Text('Ver orçamento automático'),
+          label: const Text('Ir para o orçamento'),
         ),
       ],
     );
@@ -2940,6 +3083,7 @@ class _HomePageState extends State<HomePage>
         _introBanner(
           Icons.health_and_safety_rounded,
           'Verificações e diagnóstico',
+          'Investigue pelo sintoma',
           'Use os sintomas para organizar a investigação. Segurança vem antes de qualquer medição.',
         ),
         const SizedBox(height: 14),
@@ -2957,7 +3101,7 @@ class _HomePageState extends State<HomePage>
                 vertical: 6,
               ),
               leading: CircleAvatar(
-                backgroundColor: const Color(0xFFEAF1FF),
+                backgroundColor: panelHigh,
                 foregroundColor: blue,
                 child: Icon(guide.icon),
               ),
@@ -3026,7 +3170,7 @@ class _HomePageState extends State<HomePage>
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFF8DD),
+              color: yellowTint,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Text(
@@ -3050,6 +3194,7 @@ class _HomePageState extends State<HomePage>
         _introBanner(
           Icons.menu_book_rounded,
           'Apostila rápida',
+          'Conceitos sem enrolação',
           'Um resumo para acompanhar o dimensionamento e conversar com o profissional responsável.',
         ),
         const SizedBox(height: 14),
@@ -3082,7 +3227,7 @@ class _HomePageState extends State<HomePage>
           'Problemas reais e soluções',
           style: TextStyle(
             fontSize: 20,
-            color: navy,
+            color: ink,
             fontWeight: FontWeight.w900,
           ),
         ),
@@ -3123,7 +3268,7 @@ class _HomePageState extends State<HomePage>
             style: const TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w800,
-              color: navy2,
+              color: ink,
             ),
           ),
           const SizedBox(height: 7),
@@ -3137,7 +3282,7 @@ class _HomePageState extends State<HomePage>
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       elevation: 0,
-      color: Colors.white,
+      color: panel,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: const BorderSide(color: line),
@@ -3145,11 +3290,9 @@ class _HomePageState extends State<HomePage>
       child: ExpansionTile(
         leading: CircleAvatar(
           backgroundColor: item.icon == Icons.whatshot_rounded
-              ? const Color(0xFFFFF0ED)
-              : const Color(0xFFEAF1FF),
-          foregroundColor: item.icon == Icons.whatshot_rounded
-              ? const Color(0xFFB42318)
-              : blue,
+              ? redTint
+              : panelHigh,
+          foregroundColor: item.icon == Icons.whatshot_rounded ? danger : blue,
           child: Icon(item.icon, size: 20),
         ),
         title: Text(
@@ -3173,7 +3316,7 @@ class _HomePageState extends State<HomePage>
             margin: const EdgeInsets.only(top: 8),
             padding: const EdgeInsets.all(11),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFF8DD),
+              color: yellowTint,
               borderRadius: BorderRadius.circular(11),
             ),
             child: Text(
@@ -3200,7 +3343,7 @@ class _HomePageState extends State<HomePage>
           Text(
             label,
             style: const TextStyle(
-              color: navy2,
+              color: ink,
               fontWeight: FontWeight.w800,
               fontSize: 12,
             ),
@@ -3215,47 +3358,13 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Widget _introBanner(IconData icon, String title, String body) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: navy,
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: yellow, size: 30),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  body,
-                  style: const TextStyle(color: Colors.white70, height: 1.35),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _introBanner(IconData icon, String label, String title, String body) =>
+      TechHeader(icon: icon, label: label, title: title, subtitle: body);
 
   Widget _card(Widget child) => Card(
     margin: EdgeInsets.zero,
     elevation: 0,
-    color: Colors.white,
+    color: panel,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(18),
       side: const BorderSide(color: line),
@@ -3285,8 +3394,10 @@ class _HomePageState extends State<HomePage>
     IconData icon, {
     String? hint,
     TextInputType? keyboard,
+    ValueChanged<String>? onChanged,
   }) => TextField(
     controller: controller,
+    onChanged: onChanged,
     keyboardType: keyboard,
     decoration: InputDecoration(
       labelText: label,
@@ -3321,36 +3432,20 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Widget _darkTag(String label) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-    decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: .13),
-      borderRadius: BorderRadius.circular(30),
-    ),
-    child: Text(
-      label,
-      style: const TextStyle(
-        color: Colors.white,
-        fontSize: 12,
-        fontWeight: FontWeight.w700,
-      ),
-    ),
-  );
-
   Widget _powerFactorTag(double factor) {
     final isUnit = factor >= .99;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
-        color: isUnit ? const Color(0xFFEAF7F1) : const Color(0xFFFFF8DD),
+        color: isUnit ? greenTint : yellowTint,
         borderRadius: BorderRadius.circular(30),
       ),
       child: Text(
-        'FP ${(factor * 100).toStringAsFixed(0)}%',
+        'FP ${numberPt(factor * 100, 0)}%',
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w800,
-          color: isUnit ? green : const Color(0xFF8A6200),
+          color: isUnit ? green : yellow,
         ),
       ),
     );
@@ -3374,7 +3469,7 @@ class _HomePageState extends State<HomePage>
           style: const TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w800,
-            color: navy,
+            color: ink,
           ),
         ),
         const SizedBox(height: 2),
@@ -3386,7 +3481,7 @@ class _HomePageState extends State<HomePage>
   Widget _resultPill(String label, String value) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
     decoration: BoxDecoration(
-      color: Colors.white,
+      color: panel,
       borderRadius: BorderRadius.circular(9),
     ),
     child: RichText(
@@ -3399,7 +3494,7 @@ class _HomePageState extends State<HomePage>
           ),
           TextSpan(
             text: value,
-            style: const TextStyle(color: navy, fontWeight: FontWeight.w800),
+            style: const TextStyle(color: ink, fontWeight: FontWeight.w800),
           ),
         ],
       ),
@@ -3410,7 +3505,7 @@ class _HomePageState extends State<HomePage>
     padding: const EdgeInsets.only(bottom: 5),
     child: Text(
       text,
-      style: const TextStyle(fontWeight: FontWeight.w800, color: navy2),
+      style: const TextStyle(fontWeight: FontWeight.w800, color: ink),
     ),
   );
 
@@ -3426,5 +3521,44 @@ class _HomePageState extends State<HomePage>
         ),
       ],
     ),
+  );
+}
+
+/// Mostra se está tudo salvo. Só chama atenção quando há problema.
+class _SaveBadge extends StatelessWidget {
+  const _SaveBadge({required this.data});
+  final AppData data;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: data.state,
+    builder: (context, state, _) {
+      final (icon, color, text) = switch (state) {
+        SaveState.saved => (
+          Icons.save_outlined,
+          green,
+          'Tudo salvo neste aparelho.',
+        ),
+        SaveState.saving => (Icons.sync, muted, 'Salvando...'),
+        SaveState.failed => (
+          Icons.error_outline,
+          danger,
+          'Não consegui salvar. Confira o espaço do aparelho; toque para tentar de novo.',
+        ),
+        SaveState.conflict => (
+          Icons.error_outline,
+          danger,
+          'O app está aberto em outra janela com mudanças mais novas. Feche esta e abra de novo para não perder nada.',
+        ),
+      };
+      return IconButton(
+        key: const ValueKey('save-state'),
+        tooltip: text,
+        onPressed: () {
+          if (state == SaveState.failed) data.flush();
+          notify(context, text);
+        },
+        icon: Icon(icon, color: color, size: 21),
+      );
+    },
   );
 }

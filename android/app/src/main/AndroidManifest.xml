@@ -1,9 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:label="EletroDimensiona MS"
+        android:label="EletroDimensiona 2"
         android:name="${applicationName}"
-        android:icon="@drawable/ic_eletro_dimensiona"
-        android:roundIcon="@drawable/ic_eletro_dimensiona">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
             android:exported="true"

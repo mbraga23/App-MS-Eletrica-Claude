@@ -5,7 +5,8 @@ import { resolve, extname, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 
 const root = fileURLToPath(new URL('./build/web/', import.meta.url));
-const port = 4179;
+// Porta fixa: os dados salvos no navegador pertencem a este endereço.
+const port = 28418;
 const home = 'http://127.0.0.1:' + port;
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript',
@@ -28,7 +29,7 @@ const server = createServer(async (req,res) => {
     res.writeHead(200, {
       'Content-Type': types[extname(target)] || 'application/octet-stream',
       'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY', 'X-App':'EletroDimensiona',
+      'X-Frame-Options': 'DENY', 'X-App':'EletroDimensiona2',
     });
     res.end(body);
   } catch {
@@ -36,7 +37,11 @@ const server = createServer(async (req,res) => {
   }
 });
 server.on('error', async error=>{
-  if (error.code==='EADDRINUSE' && (await fetch(home,{method:'HEAD'})).headers.get('X-App')==='EletroDimensiona') return openBrowser();
-  throw error;
+  if (error.code !== 'EADDRINUSE') throw error;
+  // Já aberto: só mostra a janela. Se for outro programa, explica.
+  const other = await fetch(home, {method:'HEAD', signal: AbortSignal.timeout(3000)}).catch(()=>null);
+  if (other?.headers.get('X-App') === 'EletroDimensiona2') return openBrowser();
+  console.error('\nOutro programa esta usando o endereco ' + home + '.\nFeche esse programa, ou reinicie o PC, e abra o EletroDimensiona de novo.\nSeus dados continuam salvos.\n');
+  process.exitCode = 1;
 });
 server.listen(port,'127.0.0.1',()=>{console.log('EletroDimensiona ' + home + '/');openBrowser()});

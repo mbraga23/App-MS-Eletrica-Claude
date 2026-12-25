@@ -4,5 +4,5 @@
     <item android:drawable="@color/eletro_splash_background" />
     <item
         android:gravity="center"
-        android:drawable="@drawable/ic_eletro_dimensiona" />
+        android:drawable="@mipmap/ic_launcher" />
 </layer-list>

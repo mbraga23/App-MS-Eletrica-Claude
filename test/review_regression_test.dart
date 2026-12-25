@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:eletro_dimensiona/main.dart';
+import 'support.dart';
 
 const outlet = LoadItem(
   type: LoadType.outlet,
@@ -70,10 +71,7 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1000, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(
-        const EletroDimensionaApp(splashDuration: Duration.zero),
-      );
-      await tester.pumpAndSettle();
+      await openApp(tester, sample());
       final edit = find.byKey(const ValueKey('edit-load-0'));
       await tester.scrollUntilVisible(
         edit,
@@ -108,7 +106,7 @@ void main() {
       await tester.ensureVisible(edit);
       await tester.tap(edit);
       await tester.pumpAndSettle();
-      expect(tester.widget<TextField>(fields.last).controller!.text, '95.5');
+      expect(tester.widget<TextField>(fields.last).controller!.text, '95,5');
       await tester.enterText(fields.first, 'Alteração cancelada');
       await tester.tap(find.text('Cancelar'));
       await tester.pumpAndSettle();
