@@ -293,7 +293,7 @@ class CaseIllustration extends CustomPainter {
         .7,
       );
     }
-    _text(c, 'ELETRODIMENSIONA', const Offset(24, 20), size: 12);
+    _text(c, 'MS ELÉTRICA', const Offset(24, 20), size: 12);
     _text(
       c,
       'CASO ${topic.id.toString().padLeft(2, '0')}',

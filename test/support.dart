@@ -12,9 +12,7 @@ Future<void> phone(WidgetTester t, {double width = 390}) async {
 
 Future<AppData> openApp(WidgetTester t, [AppData? data]) async {
   final d = data ?? AppData.memory();
-  await t.pumpWidget(
-    EletroDimensionaApp(data: d, splashDuration: Duration.zero),
-  );
+  await t.pumpWidget(MsEletricaApp(data: d, splashDuration: Duration.zero));
   await t.pumpAndSettle();
   return d;
 }

@@ -19,7 +19,7 @@ Future<Uint8List> buildQuotePdf(
   final doc = pw.Document(
     title: 'Orçamento ${quote.number}',
     author: settings.company,
-    creator: 'EletroDimensiona MS',
+    creator: 'MS Elétrica',
     subject: 'Orçamento de serviço',
   );
   final until = quote.date.add(Duration(days: quote.validityDays));

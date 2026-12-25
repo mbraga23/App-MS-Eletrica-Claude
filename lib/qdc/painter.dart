@@ -416,7 +416,7 @@ class DeviceArtwork {
     line(c, const Offset(5, 53), Offset(w - 5, 53), const Color(0xFF22813A), 3);
     text(
       c,
-      'EletroDimensiona',
+      'MS Elétrica',
       const Offset(42, 59),
       7.8,
       const Color(0xFF27813B),
@@ -727,7 +727,7 @@ class QdcScenePainter extends CustomPainter {
     }
     DeviceArtwork.text(
       c,
-      'ELETRODIMENSIONA',
+      'MS ELÉTRICA',
       const Offset(28, 22),
       11,
       const Color(0xFFD2E5FF),

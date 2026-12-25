@@ -41,7 +41,7 @@ server.on('error', async error=>{
   // Já aberto: só mostra a janela. Se for outro programa, explica.
   const other = await fetch(home, {method:'HEAD', signal: AbortSignal.timeout(3000)}).catch(()=>null);
   if (other?.headers.get('X-App') === 'EletroDimensiona2') return openBrowser();
-  console.error('\nOutro programa esta usando o endereco ' + home + '.\nFeche esse programa, ou reinicie o PC, e abra o EletroDimensiona de novo.\nSeus dados continuam salvos.\n');
+  console.error('\nOutro programa esta usando o endereco ' + home + '.\nFeche esse programa, ou reinicie o PC, e abra o MS Eletrica de novo.\nSeus dados continuam salvos.\n');
   process.exitCode = 1;
 });
-server.listen(port,'127.0.0.1',()=>{console.log('EletroDimensiona ' + home + '/');openBrowser()});
+server.listen(port,'127.0.0.1',()=>{console.log('MS Eletrica ' + home + '/');openBrowser()});

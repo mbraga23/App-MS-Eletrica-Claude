@@ -107,7 +107,7 @@ class AppData extends ChangeNotifier {
   }
 
   Map<String, dynamic> _json(String revision) => {
-    'app': 'EletroDimensiona MS',
+    'app': 'MS Elétrica',
     'format': formatVersion,
     'revision': revision,
     'settings': settings.toJson(),

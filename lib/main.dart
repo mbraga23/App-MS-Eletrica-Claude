@@ -692,7 +692,7 @@ class _LoaderState extends State<_Loader> {
 
   @override
   Widget build(BuildContext context) => _data != null
-      ? EletroDimensionaApp(data: _data)
+      ? MsEletricaApp(data: _data)
       : MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: techTheme(),
@@ -722,8 +722,8 @@ class _LoaderState extends State<_Loader> {
         );
 }
 
-class EletroDimensionaApp extends StatefulWidget {
-  const EletroDimensionaApp({
+class MsEletricaApp extends StatefulWidget {
+  const MsEletricaApp({
     super.key,
     this.splashDuration = const Duration(milliseconds: 1800),
     this.data,
@@ -735,10 +735,10 @@ class EletroDimensionaApp extends StatefulWidget {
   final Duration splashDuration;
 
   @override
-  State<EletroDimensionaApp> createState() => _EletroDimensionaAppState();
+  State<MsEletricaApp> createState() => _MsEletricaAppState();
 }
 
-class _EletroDimensionaAppState extends State<EletroDimensionaApp> {
+class _MsEletricaAppState extends State<MsEletricaApp> {
   bool _showStartup = true;
   late final AppData _data = widget.data ?? AppData.memory();
 
@@ -758,7 +758,7 @@ class _EletroDimensionaAppState extends State<EletroDimensionaApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'EletroDimensiona',
+      title: 'MS Elétrica',
       theme: techTheme(),
       home: AnimatedSwitcher(
         duration: const Duration(milliseconds: 260),
@@ -807,20 +807,14 @@ class StartupSplash extends StatelessWidget {
                     ),
                   ),
                   const Text(
-                    'EletroDimensiona',
+                    'Projeto elétrico na palma da mão',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white,
                       fontFamily: displayFont,
-                      fontSize: 30,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
                     ),
-                  ),
-                  const SizedBox(height: 7),
-                  const Text(
-                    'Projeto elétrico na palma da mão',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white70, fontSize: 13),
                   ),
                   const Spacer(flex: 4),
                   Container(
@@ -2064,12 +2058,9 @@ class _HomePageState extends State<HomePage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('EletroDimensiona'),
-                  ),
+                  FittedBox(fit: BoxFit.scaleDown, child: Text('MS Elétrica')),
                   Text(
-                    'MS Elétrica & Tech',
+                    'Instalações e soluções elétricas',
                     style: TextStyle(
                       fontFamily: 'Roboto',
                       fontWeight: FontWeight.w400,

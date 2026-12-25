@@ -1,8 +1,8 @@
-# EletroDimensiona MS
+# MS Elétrica
 
 Aplicativo em Flutter para Android e navegador local da **MS Elétrica & Tech**. Reúne o dimensionamento preliminar de circuitos, a montagem visual do quadro de distribuição, a conferência de Wallbox e os orçamentos em PDF.
 
-**Versão 2.0.0** · Idioma português do Brasil · Valores em reais
+**Versão 2.0.1** · Idioma português do Brasil · Valores em reais
 
 | Início | Clientes | Orçamento | Wallbox | QDC |
 | --- | --- | --- | --- | --- |
@@ -22,7 +22,7 @@ As telas acima usam dados de demonstração.
 
 Tudo é salvo sozinho **no próprio aparelho**: arquivos do app no Android, IndexedDB no navegador. Celular e computador não se sincronizam; para levar de um para o outro, use o backup em Ajustes. Desinstalar o app ou limpar os dados do navegador apaga tudo, então guarde backups fora do aparelho. O arquivo de backup contém dados de clientes: não o coloque neste repositório.
 
-Esta versão usa o identificador `br.com.mseletrica.eletrodimensiona2`, o nome **EletroDimensiona 2** e a porta 28418, para conviver com a versão anterior.
+O identificador interno `br.com.mseletrica.eletrodimensiona2` e a porta 28418 vêm do nome antigo do app (EletroDimensiona). Não os altere: é por eles que o aparelho encontra os dados já salvos.
 
 ## Executar no computador
 
@@ -36,7 +36,7 @@ flutter build web --release --no-web-resources-cdn
 node servidor.mjs
 ```
 
-Abra [o app local](http://127.0.0.1:28418/). No Windows, também é possível abrir **Abrir EletroDimensiona.cmd**. O atalho compila a versão web se ela ainda não existir. Depois de alterar o código, execute a compilação novamente.
+Abra [o app local](http://127.0.0.1:28418/). No Windows, também é possível abrir **Abrir MS Elétrica.cmd**. O atalho compila a versão web se ela ainda não existir. Depois de alterar o código, execute a compilação novamente.
 
 O servidor atende apenas ao computador local. A compilação inicial pode baixar dependências. Depois dela, o servidor entrega os arquivos, as fontes e o mecanismo de renderização da própria máquina. A consulta de referências externas exige internet.
 
@@ -65,7 +65,7 @@ Em pastas do Windows que contêm o caractere `&`, os scripts do Gradle podem int
 .\tool\android.ps1
 ```
 
-O script compila em uma pasta temporária e copia o APK para `output/EletroDimensiona-2.0.0.apk`. A saída mostra o diretório temporário utilizado.
+O script compila em uma pasta temporária e copia o APK para `output/MS-Eletrica-2.0.1.apk`. A saída mostra o diretório temporário utilizado.
 
 ## Verificação
 

@@ -14,7 +14,7 @@ void main() {
   testWidgets('tela inicial exibe marca e abre o dimensionador', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(const EletroDimensionaApp());
+    await tester.pumpWidget(const MsEletricaApp());
     expect(find.byKey(const ValueKey('startup-splash')), findsOneWidget);
     expect(find.byKey(const ValueKey('startup-logo')), findsOneWidget);
     expect(find.text('App desenvolvido por Marcelo Veras'), findsOneWidget);
@@ -22,7 +22,7 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 2200));
     await tester.pumpAndSettle();
-    expect(find.text('EletroDimensiona'), findsOneWidget);
+    expect(find.text('MS Elétrica'), findsOneWidget);
     expect(find.text('Dos aparelhos ao cabo e disjuntor'), findsOneWidget);
     expect(find.text('1. Configuração do projeto'), findsOneWidget);
   });

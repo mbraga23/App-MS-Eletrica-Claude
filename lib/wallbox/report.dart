@@ -17,7 +17,7 @@ Future<Uint8List> inspectionPdf(
   final doc = pw.Document(
     title: 'Conferência de wallbox',
     author: settings.company,
-    creator: 'EletroDimensiona MS',
+    creator: 'MS Elétrica',
   );
   var number = 0;
   final tone = w.blocked
