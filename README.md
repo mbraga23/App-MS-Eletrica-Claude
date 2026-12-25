@@ -2,7 +2,7 @@
 
 Aplicativo em Flutter para Android e navegador local da **MS Elétrica & Tech**. Reúne o dimensionamento preliminar de circuitos, a montagem visual do quadro de distribuição, a conferência de Wallbox e os orçamentos em PDF.
 
-**Versão 2.1.0** · Idioma português do Brasil · Valores em reais
+**Versão 2.2.0** · Idioma português do Brasil · Valores em reais
 
 | Início | Clientes | Orçamento | Wallbox | QDC |
 | --- | --- | --- | --- | --- |
@@ -92,7 +92,7 @@ Em pastas do Windows que contêm o caractere `&`, os scripts do Gradle podem int
 .\tool\android.ps1
 ```
 
-O script compila em uma pasta temporária e copia o APK para `output/MS-Eletrica-2.1.0.apk`. A saída mostra o diretório temporário utilizado.
+O script compila em uma pasta temporária e copia o APK para `output/MS-Eletrica-2.2.0.apk`. A saída mostra o diretório temporário utilizado.
 
 ## Verificação
 
