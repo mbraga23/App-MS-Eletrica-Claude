@@ -36,14 +36,14 @@ class _BudgetPageState extends State<BudgetPage>
 
   // ------------------------------------------------------------------- itens
 
-  Future<void> _edit({QuoteLine? line, QuoteLine? from, ItemKind? kind}) async {
+  Future<void> _edit({QuoteLine? line, ItemKind? kind}) async {
     final target = quote;
     final result = await Navigator.push<ItemResult>(
       context,
       MaterialPageRoute(
         builder: (_) => ItemFormPage(
           settings: data.settings,
-          line: line ?? from,
+          line: line,
           initialKind: kind ?? ItemKind.material,
         ),
       ),
@@ -55,16 +55,38 @@ class _BudgetPageState extends State<BudgetPage>
     } else {
       target.lines.add(result.line);
     }
-    if (result.remember) data.rememberItem(result.line);
+    if (result.remember) data.saveItem(result.line);
     data.touch();
   }
 
-  Future<void> _pick() async {
-    final item = await Navigator.push<SavedItem>(
+  Future<void> _pick([ItemKind? kind]) async {
+    final target = quote;
+    final chosen = await Navigator.push<List<QuoteLine>>(
       context,
-      MaterialPageRoute(builder: (_) => ItemsPage(data: data, pick: true)),
+      MaterialPageRoute(
+        builder: (_) => ItemPickerPage(data: data, quote: target, kind: kind),
+      ),
     );
-    if (item != null && mounted) await _edit(from: lineFrom(item));
+    if (chosen == null) return;
+    for (final l in chosen) {
+      // Igual ao que já estava: soma a quantidade em vez de repetir a linha.
+      final same = target.lines
+          .where(
+            (o) =>
+                o.kind == l.kind &&
+                o.name == l.name &&
+                o.unit == l.unit &&
+                o.costCents == l.costCents &&
+                o.priceCents == l.priceCents,
+          )
+          .firstOrNull;
+      if (same == null) {
+        target.lines.add(l);
+      } else {
+        same.quantity += l.quantity;
+      }
+    }
+    data.touch();
   }
 
   void _remove(QuoteLine line) {
@@ -197,11 +219,6 @@ class _BudgetPageState extends State<BudgetPage>
 
   Future<void> _menu(String action) async {
     switch (action) {
-      case 'items':
-        await Navigator.push<void>(
-          context,
-          MaterialPageRoute(builder: (_) => ItemsPage(data: data)),
-        );
       case 'import':
         await _import();
       case 'duplicate':
@@ -387,8 +404,8 @@ class _BudgetPageState extends State<BudgetPage>
         if (lines.isEmpty)
           Text(
             kind == ItemKind.material
-                ? 'Nenhum material. Adicione um por um ou escolha dos seus itens.'
-                : 'Falta lançar a mão de obra.',
+                ? 'Nenhum material ainda.'
+                : 'Falta a mão de obra.',
             style: const TextStyle(color: muted),
           ),
         for (final l in lines) _line(l),
@@ -396,13 +413,13 @@ class _BudgetPageState extends State<BudgetPage>
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            key: ValueKey('add-${kind.name}'),
-            onPressed: () => _edit(kind: kind),
-            icon: const Icon(Icons.add, size: 19),
+            key: ValueKey('pick-${kind.name}'),
+            onPressed: () => _pick(kind),
+            icon: const Icon(Icons.checklist, size: 19),
             label: Text(
               kind == ItemKind.material
-                  ? 'Adicionar material'
-                  : 'Adicionar mão de obra',
+                  ? 'Escolher material'
+                  : 'Escolher mão de obra',
             ),
           ),
         ),
@@ -602,7 +619,7 @@ class _BudgetPageState extends State<BudgetPage>
               subtitle: q.pending > 0
                   ? 'Total parcial: ${q.pending} ${q.pending == 1 ? 'item precisa' : 'itens precisam'} de preço ou quantidade.'
                   : q.lines.isEmpty
-                  ? 'Comece pelo cliente e lance os itens um por um.'
+                  ? 'Comece pelo cliente e escolha os itens do serviço.'
                   : '${q.lines.length} ${q.lines.length == 1 ? 'item' : 'itens'}',
               children: [
                 ClientTile(
@@ -614,26 +631,18 @@ class _BudgetPageState extends State<BudgetPage>
                   },
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        key: const ValueKey('add-item'),
-                        onPressed: () => _edit(),
-                        icon: const Icon(Icons.add),
-                        label: const Text('Novo item'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        key: const ValueKey('pick-item'),
-                        onPressed: _pick,
-                        icon: const Icon(Icons.inventory_2_outlined),
-                        label: const Text('Meus itens'),
-                      ),
-                    ),
-                  ],
+                FilledButton.icon(
+                  key: const ValueKey('pick-item'),
+                  onPressed: _pick,
+                  icon: const Icon(Icons.checklist),
+                  label: const Text('Escolher itens'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const ValueKey('add-item'),
+                  onPressed: () => _edit(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Lançar item novo'),
                 ),
               ],
             ),
@@ -663,10 +672,6 @@ class _BudgetPageState extends State<BudgetPage>
                   tooltip: 'Mais opções',
                   onSelected: _menu,
                   itemBuilder: (_) => [
-                    const PopupMenuItem(
-                      value: 'items',
-                      child: Text('Cadastro de Meus itens'),
-                    ),
                     const PopupMenuItem(
                       value: 'import',
                       child: Text('Trazer materiais do cálculo'),

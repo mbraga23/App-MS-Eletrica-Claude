@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-import '../budget/items_page.dart';
 import '../budget/models.dart';
 import '../cloud/panel.dart';
 import '../cloud/sync.dart';
@@ -217,15 +216,6 @@ class _SettingsPageState extends State<SettingsPage> {
                         whole: true,
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: () => Navigator.push<void>(
-                      context,
-                      MaterialPageRoute(builder: (_) => ItemsPage(data: data)),
-                    ),
-                    icon: const Icon(Icons.inventory_2_outlined),
-                    label: Text('Meus itens (${data.items.length})'),
                   ),
                 ],
               ),

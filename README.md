@@ -2,7 +2,7 @@
 
 Aplicativo em Flutter para Android e navegador local da **MS Elétrica & Tech**. Reúne o dimensionamento preliminar de circuitos, a montagem visual do quadro de distribuição, a conferência de Wallbox e os orçamentos em PDF.
 
-**Versão 2.2.0** · Idioma português do Brasil · Valores em reais
+**Versão 2.3.0** · Idioma português do Brasil · Valores em reais
 
 | Início | Clientes | Orçamento | Wallbox | QDC |
 | --- | --- | --- | --- | --- |
@@ -13,7 +13,8 @@ As telas acima usam dados de demonstração.
 ## Como funciona
 
 - **Clientes:** cadastro com situação (Primeiro contato, Só fiz orçamento, Falta fechar, Fechado, Concluído, Não fechou), busca e histórico.
-- **Orçamento:** começa vazio. Cada item é lançado por quem usa e pode ficar guardado em **Meus itens**. Separa material de mão de obra, calcula Pix, débito e parcelas e mostra custo e sobra só na tela, nunca no PDF. Depois do serviço, recebe o gasto real e as horas para mostrar a sobra de verdade. Materiais do dimensionamento ou do quadro só entram quando a pessoa pede, e sem preço.
+- **Itens:** cadastro de materiais e serviços, com custo, acréscimo e preço. Mudar um item vale para os próximos orçamentos, não para os que já existem.
+- **Orçamento:** começa vazio. É só marcar os itens do cadastro e pôr a quantidade, ou lançar um item novo na hora. Separa material de mão de obra, calcula Pix, débito e parcelas e mostra custo e sobra só na tela, nunca no PDF. Depois do serviço, recebe o gasto real e as horas para mostrar a sobra de verdade. Materiais do dimensionamento ou do quadro só entram quando a pessoa pede, e sem preço.
 - **Wallbox:** conferência do circuito com as tabelas 36, 37, 40 e 42 da NBR 5410, itens de campo, ensaios e fotos. O que não foi medido sai como “não realizado”. Não é laudo.
 - **Dimensionador e QDC:** continuam onde a pessoa parou.
 - **Ajustes:** conta da nuvem, dados da empresa, taxas, condições e **backup**.
@@ -92,7 +93,7 @@ Em pastas do Windows que contêm o caractere `&`, os scripts do Gradle podem int
 .\tool\android.ps1
 ```
 
-O script compila em uma pasta temporária e copia o APK para `output/MS-Eletrica-2.2.0.apk`. A saída mostra o diretório temporário utilizado.
+O script compila em uma pasta temporária e copia o APK para `output/MS-Eletrica-2.3.0.apk`. A saída mostra o diretório temporário utilizado.
 
 ## Verificação
 

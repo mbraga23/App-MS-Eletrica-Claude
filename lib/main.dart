@@ -6,6 +6,7 @@ import 'qdc/editor.dart';
 import 'catalog.dart' show qdcCatalog, cablePart, catalogPart;
 export 'catalog.dart' show qdcCatalog;
 import 'budget/models.dart';
+import 'budget/items_page.dart';
 import 'budget/page.dart';
 import 'client/page.dart';
 import 'cloud/api.dart';
@@ -902,7 +903,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
-  static const _budgetTab = 3, _wallboxTab = 4;
+  static const _budgetTab = 4, _wallboxTab = 5;
   late final TabController _tabController;
   AppData get _data => widget.data;
   final _qdcDesign = QdcDesign();
@@ -934,7 +935,7 @@ class _HomePageState extends State<HomePage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 6, vsync: this);
+    _tabController = TabController(length: 7, vsync: this);
     _restore();
     _qdcDesign.addListener(_qdcChanged);
     for (final c in [
@@ -2160,6 +2161,7 @@ class _HomePageState extends State<HomePage>
             Tab(icon: Icon(Icons.tune_rounded), text: 'Dimensionador'),
             Tab(icon: Icon(Icons.dashboard_customize_rounded), text: 'QDC'),
             Tab(icon: Icon(Icons.people_alt_outlined), text: 'Clientes'),
+            Tab(icon: Icon(Icons.inventory_2_outlined), text: 'Itens'),
             Tab(icon: Icon(Icons.receipt_long_rounded), text: 'Orçamento'),
             Tab(icon: Icon(Icons.ev_station_outlined), text: 'Wallbox'),
             Tab(icon: Icon(Icons.menu_book_rounded), text: 'Guia 25'),
@@ -2190,6 +2192,7 @@ class _HomePageState extends State<HomePage>
                     onQuote: _openBudget,
                     onWallbox: () => _tabController.animateTo(_wallboxTab),
                   ),
+                  ItemsPage(data: _data),
                   BudgetPage(
                     data: _data,
                     onSettings: _openSettings,

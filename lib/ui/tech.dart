@@ -475,3 +475,13 @@ void notify(BuildContext context, String text) {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text)));
 }
+
+/// Para buscar sem depender de acento nem de maiúscula.
+String searchKey(String s) {
+  const from = 'áàâãäéèêëíìîïóòôõöúùûüç', to = 'aaaaaeeeeiiiiooooouuuuc';
+  var t = s.toLowerCase();
+  for (var i = 0; i < from.length; i++) {
+    t = t.replaceAll(from[i], to[i]);
+  }
+  return t;
+}

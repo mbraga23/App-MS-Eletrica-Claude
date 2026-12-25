@@ -305,29 +305,38 @@ class AppData extends ChangeNotifier {
     if (c != null && c.stage == Stage.contact) setStage(c, Stage.quoted);
   }
 
-  /// Cadastra ou atualiza um item próprio, sem duplicar pelo nome.
-  void rememberItem(QuoteLine line) {
-    final name = line.name.trim().toLowerCase();
-    for (final i in items) {
-      if (i.name.trim().toLowerCase() == name && i.kind == line.kind) {
-        i
-          ..unit = line.unit
-          ..costCents = line.costCents
-          ..priceCents = line.priceCents
-          ..note = line.note;
-        return;
-      }
-    }
-    items.add(
-      SavedItem(
+  /// Cadastra um item ou atualiza [item]. Sem [item], um cadastro com o mesmo
+  /// nome e tipo é atualizado, para não duplicar.
+  SavedItem saveItem(QuoteLine line, [SavedItem? item]) {
+    final name = line.name.trim();
+    // Pelo id: a sincronização pode ter trocado o objeto durante a edição.
+    var target = item != null
+        ? items.where((i) => i.id == item.id).firstOrNull
+        : items
+              .where(
+                (i) =>
+                    i.name.trim().toLowerCase() == name.toLowerCase() &&
+                    i.kind == line.kind,
+              )
+              .firstOrNull;
+    if (target == null) {
+      target = SavedItem(
+        id: item?.id,
         kind: line.kind,
-        name: line.name.trim(),
+        name: name,
         unit: line.unit,
-        costCents: line.costCents,
-        priceCents: line.priceCents,
-        note: line.note,
-      ),
-    );
+      );
+      items.add(target);
+    }
+    if (item != null) target.name = name;
+    target
+      ..kind = line.kind
+      ..unit = line.unit
+      ..costCents = line.costCents
+      ..priceCents = line.priceCents
+      ..note = line.note;
+    touch();
+    return target;
   }
 
   // ----------------------------------------------------------------- wallbox

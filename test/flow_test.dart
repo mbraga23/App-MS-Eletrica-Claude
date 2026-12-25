@@ -9,15 +9,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support.dart';
 
 void main() {
-  testWidgets('seis guias abrem vazias em tela pequena, sem estourar', (
+  testWidgets('sete guias abrem vazias em tela pequena, sem estourar', (
     t,
   ) async {
     await phone(t, width: 320);
     final data = await openApp(t);
-    expect(t.widget<TabBar>(find.byType(TabBar)).tabs, hasLength(6));
+    expect(t.widget<TabBar>(find.byType(TabBar)).tabs, hasLength(7));
     for (final tab in [
       'QDC',
       'Clientes',
+      'Itens',
       'Orçamento',
       'Wallbox',
       'Guia 25',
@@ -30,14 +31,14 @@ void main() {
     expect(data.clients, isEmpty);
   });
 
-  testWidgets('orçamento só recebe o que for lançado e guarda em Meus itens', (
+  testWidgets('orçamento só recebe o que for lançado e guarda na guia Itens', (
     t,
   ) async {
     await phone(t);
     final data = await openApp(t, sample());
     await openTab(t, 'Orçamento');
     expect(data.quote.lines, isEmpty, reason: 'nada entra sozinho');
-    await tapKey(t, 'add-material');
+    await tapKey(t, 'add-item');
     await t.enterText(find.byKey(const ValueKey('item-name')), 'Cabo 6 mm²');
     await t.enterText(find.byKey(const ValueKey('item-quantity')), '12,5');
     await t.enterText(find.byKey(const ValueKey('item-cost')), '10,00');
@@ -75,7 +76,7 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    await tapKey(t, 'add-material');
+    await tapKey(t, 'add-item');
     expect(text('percent'), '20', reason: 'começa no padrão dos Ajustes');
     await type('name', 'Disjuntor 40 A');
     await type('cost', '100');
@@ -105,6 +106,87 @@ void main() {
     expect(text('percent'), '10', reason: 'reabre com a porcentagem do item');
     await tapText(t, ItemKind.service.label);
     expect(field('percent'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('cadastra na guia Itens e monta o orçamento só marcando', (
+    t,
+  ) async {
+    await phone(t, width: 360);
+    final data = await openApp(t);
+    data.settings.markup = 20;
+    Finder field(String k) => find.byKey(ValueKey(k));
+    Future<void> type(String k, String v) async {
+      await t.enterText(field(k), v);
+      await t.pumpAndSettle();
+    }
+
+    await openTab(t, 'Itens');
+    await tapKey(t, 'new-saved-item');
+    await type('item-name', 'Cabo 6 mm²');
+    await type('item-cost', '10');
+    await tapKey(t, 'item-save-another');
+    expect(find.text('Cadastrar item'), findsWidgets);
+    await type('item-name', 'Disjuntor 40 A');
+    await type('item-cost', '50');
+    await tapKey(t, 'item-save');
+    expect(data.items, hasLength(2));
+    expect(data.quotes.every((q) => q.lines.isEmpty), isTrue);
+    expect(find.text('2 itens cadastrados'), findsOneWidget);
+
+    // Atualizar muda o cadastro, sem duplicar nem com nome novo.
+    final cable = data.items.firstWhere((i) => i.name.startsWith('Cabo'));
+    await tapKey(t, 'saved-${cable.id}');
+    await type('item-name', 'Cabo flexível 6 mm²');
+    await type('item-price', '15');
+    await tapKey(t, 'item-save');
+    expect(data.items, hasLength(2));
+    expect((cable.name, cable.priceCents), ('Cabo flexível 6 mm²', 1500));
+
+    await openTab(t, 'Orçamento');
+    await tapKey(t, 'pick-item');
+    expect(
+      t.widget<FilledButton>(field('picker-add')).onPressed,
+      isNull,
+      reason: 'nada marcado ainda',
+    );
+    final breaker = data.items.firstWhere((i) => i != cable);
+    await tapKey(t, 'pick-${breaker.id}');
+    await type('item-search', 'flexivel 6');
+    expect(field('pick-${breaker.id}'), findsNothing);
+    await tapKey(t, 'pick-${cable.id}');
+    await type('pick-quantity-${cable.id}', '0');
+    expect(t.widget<FilledButton>(field('picker-add')).onPressed, isNull);
+    await type('pick-quantity-${cable.id}', '12,5');
+    expect(find.text('Adicionar 2 itens'), findsOneWidget);
+    expect(find.text(r'R$ 247,50'), findsOneWidget);
+    await tapKey(t, 'picker-add');
+    expect(data.quote.totalCents, 24750);
+    expect(data.quote.lines, hasLength(2));
+
+    // Preço novo no cadastro não mexe no orçamento que já existe.
+    data.items.firstWhere((i) => i == cable).priceCents = 2000;
+    data.touch();
+    await t.pumpAndSettle();
+    expect(data.quote.totalCents, 24750);
+
+    // Marcar de novo o mesmo item soma a quantidade.
+    await tapKey(t, 'pick-material');
+    expect(find.textContaining('já está no orçamento'), findsNWidgets(2));
+    await tapKey(t, 'pick-${breaker.id}');
+    await tapKey(t, 'picker-add');
+    expect(data.quote.lines, hasLength(2));
+    expect(data.quote.totalCents, 30750);
+
+    // Item que faltava: cadastra dali mesmo e já volta marcado.
+    await tapKey(t, 'pick-service');
+    await tapKey(t, 'picker-new');
+    await type('item-name', 'Instalação');
+    await type('item-price', '300');
+    await tapKey(t, 'item-save');
+    await tapKey(t, 'picker-add');
+    expect(data.items, hasLength(3));
+    expect(data.quote.sum(ItemKind.service), 30000);
     expect(t.takeException(), isNull);
   });
 

@@ -20,8 +20,8 @@ class ItemFormPage extends StatefulWidget {
   State<ItemFormPage> createState() => _ItemFormPageState();
 }
 
-/// Resultado: a linha pronta e se é para guardar em Meus itens.
-typedef ItemResult = ({QuoteLine line, bool remember});
+/// Resultado: a linha pronta, se é para guardar no cadastro e se vem outra.
+typedef ItemResult = ({QuoteLine line, bool remember, bool another});
 
 const _units = ['un.', 'm', 'barra', 'rolo', 'kit', 'cj.', 'serv.', 'h', 'dia'];
 
@@ -104,7 +104,7 @@ class _ItemFormPageState extends State<ItemFormPage> {
     }
   }
 
-  void _save() {
+  void _save({bool another = false}) {
     if (!_form.currentState!.validate()) return;
     Navigator.pop<ItemResult>(context, (
       line: QuoteLine(
@@ -118,6 +118,7 @@ class _ItemFormPageState extends State<ItemFormPage> {
         note: _note.text.trim(),
       ),
       remember: _remember,
+      another: another,
     ));
   }
 
@@ -160,13 +161,19 @@ class _ItemFormPageState extends State<ItemFormPage> {
                 width: double.infinity,
                 child: FilledButton.icon(
                   key: const ValueKey('item-save'),
-                  onPressed: _save,
+                  onPressed: () => _save(),
                   icon: const Icon(Icons.check),
                   label: Text(
                     widget.catalogOnly ? 'Salvar item' : 'Salvar no orçamento',
                   ),
                 ),
               ),
+              if (widget.catalogOnly && widget.line == null)
+                TextButton(
+                  key: const ValueKey('item-save-another'),
+                  onPressed: () => _save(another: true),
+                  child: const Text('Salvar e cadastrar outro'),
+                ),
             ],
           ),
         ),
@@ -356,7 +363,7 @@ class _ItemFormPageState extends State<ItemFormPage> {
                   SwitchListTile.adaptive(
                     key: const ValueKey('item-remember'),
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Guardar em Meus itens'),
+                    title: const Text('Guardar também na guia Itens'),
                     subtitle: const Text(
                       'Para usar de novo sem digitar tudo.',
                       style: TextStyle(color: muted),

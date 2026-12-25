@@ -276,7 +276,7 @@ function servidor(banco: Banco) {
 
   s.registerTool('listar_itens', {
     title: 'Listar itens cadastrados',
-    description: 'Materiais e serviços guardados em "Meus itens", com custo e preço. São a referência de preço da empresa.',
+    description: 'Materiais e serviços guardados na guia Itens, com custo e preço. São a referência de preço da empresa.',
     inputSchema: z.object({ busca: texto(100).optional(), limite }),
     annotations: ler,
   }, async (f) => {
@@ -556,7 +556,7 @@ function servidor(banco: Banco) {
   })
 
   s.registerTool('salvar_item', {
-    title: 'Salvar em Meus itens',
+    title: 'Salvar na guia Itens',
     description: 'Cadastra um material ou serviço, ou atualiza o que tiver o mesmo nome e tipo. Não muda orçamentos já feitos.',
     inputSchema: z.object({
       tipo: z.enum(['material', 'mao_de_obra']), nome: texto(200).min(1), unidade: texto(20).optional(),

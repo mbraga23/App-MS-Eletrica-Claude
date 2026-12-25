@@ -82,20 +82,11 @@ String _since(DateTime d) {
   };
 }
 
-String _search(String s) {
-  const from = 'áàâãäéèêëíìîïóòôõöúùûüç', to = 'aaaaaeeeeiiiiooooouuuuc';
-  var t = s.toLowerCase();
-  for (var i = 0; i < from.length; i++) {
-    t = t.replaceAll(from[i], to[i]);
-  }
-  return t;
-}
-
 bool _matches(Client c, String query) {
-  final q = _search(query.trim());
+  final q = searchKey(query.trim());
   if (q.isEmpty) return true;
   final digits = q.replaceAll(RegExp(r'\D'), '');
-  return _search(
+  return searchKey(
         [c.name, c.email, c.address, c.city, c.notes].join(' '),
       ).contains(q) ||
       digits.length >= 3 &&
@@ -734,7 +725,7 @@ class ClientTile extends StatelessWidget {
             builder: (context, setSheet) {
               final shown =
                   data.clients.where((c) => _matches(c, query)).toList()..sort(
-                    (a, b) => _search(a.name).compareTo(_search(b.name)),
+                    (a, b) => searchKey(a.name).compareTo(searchKey(b.name)),
                   );
               return Column(
                 children: [
