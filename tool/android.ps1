@@ -6,7 +6,7 @@ New-Item -ItemType Directory -Path $work | Out-Null
 foreach ($item in 'android','lib','fonts','assets','pubspec.yaml','pubspec.lock','analysis_options.yaml') {
     Copy-Item -LiteralPath (Join-Path $root $item) -Destination $work -Recurse
 }
-# Percentuais internos da empresa: arquivo opcional, fora do repositório.
+# Percentuais da empresa e endereço da nuvem: arquivo opcional, fora do repositório.
 $extra = @()
 $config = Join-Path $root 'config.local.json'
 if (Test-Path -LiteralPath $config) {
@@ -21,7 +21,7 @@ try {
     if ($LASTEXITCODE -ne 0) {throw 'Falha ao compilar o APK.'}
     $out = Join-Path $root 'output'
     New-Item -ItemType Directory -Force -Path $out | Out-Null
-    Copy-Item -LiteralPath 'build\app\outputs\flutter-apk\app-release.apk' -Destination (Join-Path $out 'MS-Eletrica-2.0.1.apk')
+    Copy-Item -LiteralPath 'build\app\outputs\flutter-apk\app-release.apk' -Destination (Join-Path $out 'MS-Eletrica-2.1.0.apk')
 } finally {
     Pop-Location
     Write-Host "Arquivos temporários em $work"

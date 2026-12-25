@@ -88,7 +88,7 @@ void main() {
     final data = await openApp(t);
     await openTab(t, 'Wallbox');
     final field = find.byKey(
-      ValueKey('wb-${data.inspection.id}-Marca e modelo do carregador'),
+      ValueKey('wb-${data.inspection.id}-0-Marca e modelo do carregador'),
     );
     await t.ensureVisible(field);
     await t.enterText(field, 'Wallbox de teste');

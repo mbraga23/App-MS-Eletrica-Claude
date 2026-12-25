@@ -137,7 +137,7 @@ class _ClientsPageState extends State<ClientsPage>
         _filter = null;
         _query.clear();
       });
-      notify(context, 'Cliente salvo neste aparelho.');
+      notify(context, 'Cliente salvo.');
     }
   }
 
@@ -183,7 +183,7 @@ class _ClientsPageState extends State<ClientsPage>
                   ? '${count(Stage.closing)} ${count(Stage.closing) == 1 ? 'negócio falta' : 'negócios faltam'} fechar'
                   : '${all.length} ${all.length == 1 ? 'cliente salvo' : 'clientes salvos'}',
               subtitle: all.isEmpty
-                  ? 'Cadastre o primeiro. Ele fica salvo neste aparelho, com orçamentos e conferências.'
+                  ? 'Cadastre o primeiro. Ele fica salvo, com orçamentos e conferências.'
                   : 'Toque no cliente para ver orçamentos e conferências. Mude a situação direto na lista.',
               children: [
                 FilledButton.icon(
@@ -560,7 +560,7 @@ class ClientDetailPage extends StatelessWidget {
       context,
       title: 'Excluir ${client.name}?',
       message:
-          'O cadastro e as anotações serão apagados deste aparelho. Os orçamentos e as conferências continuam salvos, sem cliente.',
+          'O cadastro e as anotações serão apagados. Os orçamentos e as conferências continuam salvos, sem cliente.',
       action: 'Excluir cliente',
     );
     if (!ok || !context.mounted) return;

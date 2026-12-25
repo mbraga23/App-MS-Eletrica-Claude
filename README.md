@@ -2,7 +2,7 @@
 
 Aplicativo em Flutter para Android e navegador local da **MS Elétrica & Tech**. Reúne o dimensionamento preliminar de circuitos, a montagem visual do quadro de distribuição, a conferência de Wallbox e os orçamentos em PDF.
 
-**Versão 2.0.1** · Idioma português do Brasil · Valores em reais
+**Versão 2.1.0** · Idioma português do Brasil · Valores em reais
 
 | Início | Clientes | Orçamento | Wallbox | QDC |
 | --- | --- | --- | --- | --- |
@@ -13,16 +13,25 @@ As telas acima usam dados de demonstração.
 ## Como funciona
 
 - **Clientes:** cadastro com situação (Primeiro contato, Só fiz orçamento, Falta fechar, Fechado, Concluído, Não fechou), busca e histórico.
-- **Orçamento:** começa vazio. Cada item é lançado por quem usa e pode ficar guardado em **Meus itens**. Separa material de mão de obra, calcula Pix, débito e parcelas e mostra custo e sobra só na tela, nunca no PDF. Materiais do dimensionamento ou do quadro só entram quando a pessoa pede, e sem preço.
+- **Orçamento:** começa vazio. Cada item é lançado por quem usa e pode ficar guardado em **Meus itens**. Separa material de mão de obra, calcula Pix, débito e parcelas e mostra custo e sobra só na tela, nunca no PDF. Depois do serviço, recebe o gasto real e as horas para mostrar a sobra de verdade. Materiais do dimensionamento ou do quadro só entram quando a pessoa pede, e sem preço.
 - **Wallbox:** conferência do circuito com as tabelas 36, 37, 40 e 42 da NBR 5410, itens de campo, ensaios e fotos. O que não foi medido sai como “não realizado”. Não é laudo.
 - **Dimensionador e QDC:** continuam onde a pessoa parou.
-- **Ajustes:** dados da empresa, taxas, condições e **backup**.
+- **Ajustes:** conta da nuvem, dados da empresa, taxas, condições e **backup**.
 
 ### Onde ficam os dados
 
-Tudo é salvo sozinho **no próprio aparelho**: arquivos do app no Android, IndexedDB no navegador. Celular e computador não se sincronizam; para levar de um para o outro, use o backup em Ajustes. Desinstalar o app ou limpar os dados do navegador apaga tudo, então guarde backups fora do aparelho. O arquivo de backup contém dados de clientes: não o coloque neste repositório.
+Tudo é salvo sozinho **no próprio aparelho**: arquivos do app no Android, IndexedDB no navegador. Quem entra na conta, em Ajustes, tem os mesmos clientes, itens, orçamentos, conferências, fotos e ajustes em todos os aparelhos. O dimensionamento e o quadro abertos continuam sendo de cada aparelho. Sem a conta, desinstalar o app ou limpar os dados do navegador apaga tudo, então guarde backups fora do aparelho. O arquivo de backup contém dados de clientes: não o coloque neste repositório.
 
 O identificador interno `br.com.mseletrica.eletrodimensiona2` e a porta 28418 vêm do nome antigo do app (EletroDimensiona). Não os altere: é por eles que o aparelho encontra os dados já salvos.
+
+### Nuvem
+
+É opcional e usa um projeto do [Supabase](https://supabase.com/). `nuvem/001_base.sql` cria as tabelas, as regras de acesso e o histórico num projeto vazio. A conta é criada no painel do Supabase, em Authentication, e o banco aceita uma só.
+
+- O aparelho é a cópia de trabalho. Sem internet nada para; o envio acontece quando ela volta.
+- Mudanças em campos diferentes do mesmo registro se juntam. Se o mesmo campo mudou nos dois lados, o app guarda as duas versões e avisa.
+- Apagar esconde o registro na nuvem, e cada alteração guarda a versão anterior em `interno.historico`.
+- O esquema `analise` traz clientes e orçamentos prontos para consulta em SQL. Ele e o histórico não são expostos na internet.
 
 ## Executar no computador
 
@@ -40,13 +49,20 @@ Abra [o app local](http://127.0.0.1:28418/). No Windows, também é possível ab
 
 O servidor atende apenas ao computador local. A compilação inicial pode baixar dependências. Depois dela, o servidor entrega os arquivos, as fontes e o mecanismo de renderização da própria máquina. A consulta de referências externas exige internet.
 
-### Percentuais da empresa
+### Percentuais da empresa e endereço da nuvem
 
 O acréscimo sobre o material e a estimativa de deslocamento não ficam no código. O acréscimo pode ser preenchido em **Ajustes**. Para que já venham preenchidos na compilação, crie `config.local.json` na raiz do projeto; esse arquivo é ignorado pelo Git:
 
 ```json
-{"MS_MARKUP": 0, "MS_TRAVEL": 0}
+{
+  "MS_MARKUP": 0,
+  "MS_TRAVEL": 0,
+  "MS_CLOUD_URL": "https://SEU-PROJETO.supabase.co",
+  "MS_CLOUD_KEY": "chave publicável do projeto"
+}
 ```
+
+Sem as duas últimas linhas, o app funciona só no aparelho. Use a chave publicável, nunca a secreta: o que entra na compilação pode ser lido por quem tiver o app.
 
 O atalho do Windows e `tool/android.ps1` usam o arquivo quando ele existe. Em outros casos, acrescente `--dart-define-from-file=config.local.json` ao comando de compilação.
 
@@ -65,7 +81,7 @@ Em pastas do Windows que contêm o caractere `&`, os scripts do Gradle podem int
 .\tool\android.ps1
 ```
 
-O script compila em uma pasta temporária e copia o APK para `output/MS-Eletrica-2.0.1.apk`. A saída mostra o diretório temporário utilizado.
+O script compila em uma pasta temporária e copia o APK para `output/MS-Eletrica-2.1.0.apk`. A saída mostra o diretório temporário utilizado.
 
 ## Verificação
 
@@ -74,7 +90,7 @@ flutter analyze
 flutter test
 ```
 
-Os testes incluem edição de circuitos, proteção, capacidade dos trilhos, desenho e conexão de fios, gravação e recuperação dos dados, backup, tabelas da norma, valores decimais, PDFs, campos inválidos e navegação entre as guias. Os documentos sintéticos gerados pelos testes ficam em `output/pdf/`.
+Os testes incluem edição de circuitos, proteção, capacidade dos trilhos, desenho e conexão de fios, gravação e recuperação dos dados, backup, sincronização entre dois aparelhos, tabelas da norma, valores decimais, PDFs, campos inválidos e navegação entre as guias. Os documentos sintéticos gerados pelos testes ficam em `output/pdf/`.
 
 ## Escopo técnico
 
@@ -95,6 +111,7 @@ O guia de instalações elétricas da Schneider Electric descreve [recarga de ve
 | `lib/wallbox/` | Entradas, verificações e ficha de campo |
 | `lib/client/`, `lib/budget/` | Cadastro, itens e proposta |
 | `lib/data/` | Modelos, gravação no aparelho e backup |
+| `lib/cloud/`, `nuvem/` | Conta, sincronização e banco |
 | `lib/norm/` | Tabelas da NBR 5410 e queda de tensão |
 | `lib/ui/`, `lib/settings/` | Visual e ajustes |
 | `lib/export/` | Fontes incorporadas e saída dos PDFs |

@@ -83,7 +83,7 @@ class _WallboxPageState extends State<WallboxPage>
       context,
       title: 'Apagar esta conferência?',
       message:
-          'Os valores, ensaios e fotos desta conferência serão apagados deste aparelho. O cliente e os orçamentos continuam salvos.',
+          'Os valores, ensaios e fotos desta conferência serão apagados. O cliente e os orçamentos continuam salvos.',
       action: 'Apagar conferência',
     );
     if (ok) await data.deleteInspection(target);
@@ -170,7 +170,7 @@ class _WallboxPageState extends State<WallboxPage>
     int lines = 1,
     String? helper,
   }) => TextFormField(
-    key: ValueKey('wb-${w.id}-$label'),
+    key: ValueKey('wb-${w.id}-${data.epoch}-$label'),
     initialValue: value,
     minLines: 1,
     maxLines: lines,
@@ -185,7 +185,7 @@ class _WallboxPageState extends State<WallboxPage>
   );
 
   Widget _number(Input k, {String? helper}) => TextFormField(
-    key: ValueKey('wb-${w.id}-${k.name}'),
+    key: ValueKey('wb-${w.id}-${data.epoch}-${k.name}'),
     initialValue: w.fields[k] ?? '',
     maxLength: 12,
     keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -208,7 +208,7 @@ class _WallboxPageState extends State<WallboxPage>
     String Function(T) text,
     ValueChanged<T> save,
   ) => DropdownButtonFormField<T>(
-    key: ValueKey('wb-${w.id}-$label'),
+    key: ValueKey('wb-${w.id}-${data.epoch}-$label'),
     initialValue: value,
     isExpanded: true,
     decoration: InputDecoration(labelText: label),
@@ -527,7 +527,7 @@ class _WallboxPageState extends State<WallboxPage>
                 SizedBox(
                   width: 170,
                   child: TextFormField(
-                    key: ValueKey('test-${w.id}-${t.name}-value'),
+                    key: ValueKey('test-${w.id}-${data.epoch}-${t.name}-value'),
                     initialValue: r.value,
                     maxLength: 30,
                     keyboardType: t.unit.isEmpty
@@ -582,7 +582,7 @@ class _WallboxPageState extends State<WallboxPage>
               const SizedBox(width: 12),
               Expanded(
                 child: TextFormField(
-                  key: ValueKey('caption-${p.id}'),
+                  key: ValueKey('caption-${p.id}-${data.epoch}'),
                   initialValue: p.caption,
                   maxLength: 120,
                   textCapitalization: TextCapitalization.sentences,
@@ -603,7 +603,7 @@ class _WallboxPageState extends State<WallboxPage>
                   if (await confirm(
                     context,
                     title: 'Apagar esta foto?',
-                    message: 'Ela sai desta conferência e do aparelho.',
+                    message: 'Ela sai desta conferência.',
                     action: 'Apagar foto',
                   )) {
                     await data.removePhoto(target, p);
@@ -782,7 +782,23 @@ class _Thumbnail extends StatefulWidget {
 }
 
 class _ThumbnailState extends State<_Thumbnail> {
-  late final Future<Uint8List?> _bytes = widget.data.photo(widget.photo);
+  late Future<Uint8List?> _bytes = widget.data.photo(widget.photo);
+
+  /// A foto pode chegar da nuvem depois que a tela já abriu.
+  @override
+  void didUpdateWidget(_Thumbnail old) {
+    super.didUpdateWidget(old);
+    final asked = _bytes;
+    asked.then((bytes) {
+      if (bytes == null && mounted && identical(asked, _bytes)) {
+        final again = widget.data.photo(widget.photo);
+        again.then((b) {
+          if (b != null && mounted) setState(() => _bytes = again);
+        });
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder(
     future: _bytes,

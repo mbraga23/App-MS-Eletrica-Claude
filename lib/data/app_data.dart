@@ -17,6 +17,7 @@ class AppData extends ChangeNotifier {
   static const formatVersion = 1;
 
   final LocalStore _store;
+  LocalStore get store => _store;
   Settings settings = Settings();
   final clients = <Client>[];
   final items = <SavedItem>[];
@@ -30,6 +31,12 @@ class AppData extends ChangeNotifier {
   String _revision = '';
   String? loadWarning;
   final state = ValueNotifier(SaveState.saved);
+
+  /// Última mudança feita neste aparelho.
+  DateTime lastEdit = DateTime(2000);
+
+  /// Muda quando a nuvem troca o que está aberto, para os campos relerem.
+  int epoch = 0;
   Timer? _timer;
   Future<void>? _running;
   bool _dirty = false, _disposed = false;
@@ -141,6 +148,7 @@ class AppData extends ChangeNotifier {
   void save() {
     if (_disposed || state.value == SaveState.conflict) return;
     _dirty = true;
+    lastEdit = DateTime.now();
     state.value = SaveState.saving;
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 400), flush);
@@ -268,7 +276,10 @@ class AppData extends ChangeNotifier {
   }
 
   Quote duplicateQuote(Quote source) {
-    final json = source.toJson()..remove('id');
+    final json = source.toJson()
+      ..remove('id')
+      ..remove('realCost')
+      ..remove('realHours');
     for (final line in json['lines'] as List) {
       (line as Map).remove('id');
     }
@@ -356,7 +367,7 @@ class AppData extends ChangeNotifier {
     inspections.remove(w);
     touch();
     for (final p in w.photos) {
-      await _store.delete(p.key);
+      await _dropPhoto(p);
     }
   }
 
@@ -372,7 +383,117 @@ class AppData extends ChangeNotifier {
   Future<void> removePhoto(Inspection w, Photo p) async {
     w.photos.remove(p);
     touch();
-    await _store.delete(p.key);
+    await _dropPhoto(p);
+  }
+
+  /// Duas versões da mesma conferência podem usar a mesma foto.
+  Future<void> _dropPhoto(Photo p) async {
+    if (!photoKeys.contains(p.key)) await _store.delete(p.key);
+  }
+
+  // ------------------------------------------------------------------- nuvem
+
+  /// Tipos de registro que vão para a nuvem. O dimensionamento e o quadro
+  /// abertos são rascunhos de cada aparelho e ficam de fora.
+  static const kinds = [
+    'cliente',
+    'item',
+    'orcamento',
+    'conferencia',
+    'ajustes',
+  ];
+
+  Set<String> get photoKeys => {
+    for (final w in inspections)
+      for (final p in w.photos) p.key,
+  };
+
+  void photosArrived() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Os registros salvos, na forma "tipo/id".
+  Map<String, Map<String, dynamic>> snapshot() => {
+    for (final c in clients) 'cliente/${c.id}': c.toJson(),
+    for (final i in items) 'item/${i.id}': i.toJson(),
+    for (final q in quotes)
+      if (!q.isBlank) 'orcamento/${q.id}': q.toJson(),
+    for (final w in inspections)
+      if (!w.isBlank) 'conferencia/${w.id}': w.toJson(),
+    'ajustes/ajustes': settings.toJson(),
+  };
+
+  /// Recebe registros da nuvem. Nulo tira o registro deste aparelho.
+  void applyRemote(Map<String, Map<String, dynamic>?> changes) {
+    if (changes.isEmpty || _disposed) return;
+    final edited = lastEdit;
+    void put<T>(List<T> list, String id, String Function(T) idOf, T? value) {
+      final at = list.indexWhere((e) => idOf(e) == id);
+      if (value == null) {
+        if (at >= 0) list.removeAt(at);
+      } else if (at >= 0) {
+        list[at] = value;
+      } else {
+        list.add(value);
+      }
+    }
+
+    for (final e in changes.entries) {
+      final slash = e.key.indexOf('/');
+      final id = e.key.substring(slash + 1);
+      final json = e.value == null ? null : {...e.value!, 'id': id};
+      switch (e.key.substring(0, slash)) {
+        case 'cliente':
+          final v = json == null ? null : Client.fromJson(json);
+          put(clients, id, (c) => c.id, v);
+        case 'item':
+          final v = json == null ? null : SavedItem.fromJson(json);
+          put(items, id, (i) => i.id, v);
+        case 'orcamento':
+          final v = json == null ? null : Quote.fromJson(json);
+          put(quotes, id, (q) => q.id, v);
+          if (id == _quoteId) epoch++;
+        case 'conferencia':
+          final v = json == null ? null : Inspection.fromJson(json);
+          put(inspections, id, (w) => w.id, v);
+          if (id == _inspectionId) epoch++;
+        case 'ajustes':
+          if (json != null) settings = Settings.fromJson(json);
+          epoch++;
+      }
+    }
+    touch();
+    lastEdit = edited;
+  }
+
+  /// Marca a segunda versão de um registro e diz o nome dele.
+  String markCopy(String kind, Map<String, dynamic> copy) {
+    String text(String key) => copy[key] is String ? copy[key] as String : '';
+    switch (kind) {
+      case 'orcamento':
+        final label = 'O orçamento ${text('number')}';
+        copy['number'] = '${text('number')}-B';
+        return label;
+      case 'conferencia':
+        final label = 'A conferência ${text('model')}'.trim();
+        copy['model'] = '${text('model')} (cópia)'.trim();
+        return label;
+      default:
+        final label =
+            '${kind == 'cliente' ? 'O cliente' : 'O item'} ${text('name')}';
+        copy['name'] = '${text('name')} (cópia)';
+        return label;
+    }
+  }
+
+  /// Números usados em mais de um orçamento, o que acontece quando dois
+  /// aparelhos criam orçamentos sem internet.
+  Set<String> get repeatedNumbers {
+    final seen = <String>{};
+    return {
+      for (final q in quotes)
+        if (!q.isBlank && !seen.add(q.number)) q.number,
+    };
   }
 
   // ------------------------------------------------------------------ backup

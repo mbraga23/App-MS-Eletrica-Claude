@@ -4,14 +4,22 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import '../budget/items_page.dart';
 import '../budget/models.dart';
+import '../cloud/panel.dart';
+import '../cloud/sync.dart';
 import '../data/app_data.dart';
 import '../data/models.dart';
 import '../export/download.dart';
 import '../ui/tech.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.data, this.onRestored});
+  const SettingsPage({
+    super.key,
+    required this.data,
+    this.cloud,
+    this.onRestored,
+  });
   final AppData data;
+  final CloudSync? cloud;
   final VoidCallback? onRestored;
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -23,6 +31,21 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _busy = false;
   int _version = 0;
 
+  /// Os campos daqui leem sempre os dados atuais: a nuvem pode atualizar.
+  bool _onTop() => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.cloud?.guards.add(_onTop);
+  }
+
+  @override
+  void dispose() {
+    widget.cloud?.guards.remove(_onTop);
+    super.dispose();
+  }
+
   Widget _text(
     String label,
     String value,
@@ -30,7 +53,7 @@ class _SettingsPageState extends State<SettingsPage> {
     int lines = 1,
     int max = 160,
   }) => TextFormField(
-    key: ValueKey('setting-$_version-$label'),
+    key: ValueKey('setting-$_version-${data.epoch}-$label'),
     initialValue: value,
     minLines: 1,
     maxLines: lines,
@@ -60,7 +83,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
 
     return TextFormField(
-      key: ValueKey('setting-$_version-$label'),
+      key: ValueKey('setting-$_version-${data.epoch}-$label'),
       initialValue: value == null ? '' : quantityPt(value),
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -121,7 +144,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context,
       title: 'Restaurar este backup?',
       message:
-          'Os clientes, itens, orçamentos e conferências que estão agora neste aparelho serão trocados pelos do arquivo.',
+          'Os clientes, itens, orçamentos e conferências que estão agora no app serão trocados pelos do arquivo.${widget.cloud?.signedIn ?? false ? ' A troca vale também para a nuvem e para os outros aparelhos.' : ''}',
       action: 'Restaurar',
     );
     if (!ok) return;
@@ -143,6 +166,7 @@ class _SettingsPageState extends State<SettingsPage> {
           builder: (context, _) => ListView(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
             children: [
+              if (widget.cloud != null) CloudPanel(cloud: widget.cloud!),
               TechPanel(
                 title: 'Preços e cartão',
                 icon: Icons.percent,
@@ -260,9 +284,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: 'Backup',
                 icon: Icons.save_outlined,
                 children: [
-                  const Text(
-                    'Os dados ficam só neste aparelho. Guarde um backup no Drive de tempos em tempos, e use o mesmo arquivo para levar tudo do celular para o PC. O arquivo tem dados de clientes: não mande para ninguém.',
-                    style: TextStyle(color: muted, height: 1.4),
+                  Text(
+                    '${widget.cloud == null ? 'Os dados ficam só neste aparelho. Guarde um backup no Drive de tempos em tempos, e use o mesmo arquivo para levar tudo do celular para o PC.' : 'Mesmo com a nuvem, guarde um backup no Drive de tempos em tempos.'} O arquivo tem dados de clientes: não mande para ninguém.',
+                    style: const TextStyle(color: muted, height: 1.4),
                   ),
                   const SizedBox(height: 12),
                   FieldGrid(

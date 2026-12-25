@@ -215,7 +215,7 @@ class _BudgetPageState extends State<BudgetPage>
           context,
           title: 'Apagar o orçamento ${q.number}?',
           message:
-              'Os itens, preços e condições deste orçamento serão apagados deste aparelho. O cliente continua salvo.',
+              'Os itens, preços e condições deste orçamento serão apagados. O cliente continua salvo.',
           action: 'Apagar orçamento',
         );
         if (ok) data.deleteQuote(q);
@@ -299,7 +299,7 @@ class _BudgetPageState extends State<BudgetPage>
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextFormField(
-      key: ValueKey('quote-${quote.id}-$label'),
+      key: ValueKey('quote-${quote.id}-${data.epoch}-$label'),
       initialValue: value,
       minLines: 1,
       maxLines: lines,
@@ -445,6 +445,34 @@ class _BudgetPageState extends State<BudgetPage>
     );
   }
 
+  /// Campo numérico opcional: vazio volta a ser "não informado".
+  Widget _amount<T extends num>(
+    String key,
+    String label,
+    String value,
+    T? Function(String) parse,
+    ValueChanged<T?> save, {
+    String? helper,
+  }) => TextFormField(
+    key: ValueKey('quote-${quote.id}-${data.epoch}-$key'),
+    initialValue: value,
+    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+    autovalidateMode: AutovalidateMode.onUserInteraction,
+    decoration: InputDecoration(
+      labelText: label,
+      helperText: helper,
+      helperMaxLines: 2,
+    ),
+    validator: (v) =>
+        v!.trim().isNotEmpty && parse(v) == null ? 'Confira o valor.' : null,
+    onChanged: (v) {
+      final n = v.trim().isEmpty ? null : parse(v);
+      if (n == null && v.trim().isNotEmpty) return;
+      save(n);
+      data.touch();
+    },
+  );
+
   Widget _internal(Quote q) {
     final s = data.settings, total = q.totalCents;
     final missing = q.materialsWithoutCost;
@@ -483,7 +511,7 @@ class _BudgetPageState extends State<BudgetPage>
           ),
         const SizedBox(height: 12),
         TextFormField(
-          key: ValueKey('quote-${q.id}-other-costs'),
+          key: ValueKey('quote-${q.id}-${data.epoch}-other-costs'),
           initialValue: q.otherCostsCents == 0
               ? ''
               : numberPt(q.otherCostsCents / 100),
@@ -507,6 +535,46 @@ class _BudgetPageState extends State<BudgetPage>
             data.touch();
           },
         ),
+        const SizedBox(height: 16),
+        const Text(
+          'Depois do serviço',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 10),
+        FieldGrid(
+          children: [
+            _amount(
+              'real-cost',
+              'Gasto real, tudo somado (R\$)',
+              q.realCostCents == null ? '' : numberPt(q.realCostCents! / 100),
+              parseCents,
+              (v) => q.realCostCents = v,
+              helper: 'Material, combustível, ajudante e o que mais saiu.',
+            ),
+            _amount(
+              'real-hours',
+              'Horas trabalhadas',
+              q.realHours == null ? '' : quantityPt(q.realHours!),
+              (v) {
+                final n = parseDecimal(v);
+                return n == null || n <= 0 || n > 2000 ? null : n;
+              },
+              (v) => q.realHours = v,
+              helper: 'Conte também visita e deslocamento.',
+            ),
+          ],
+        ),
+        if (q.realMarginCents != null) ...[
+          const SizedBox(height: 6),
+          ValueRow(
+            'Sobra real',
+            moneyCents(q.realMarginCents!),
+            strong: true,
+            color: q.realMarginCents! < 0 ? danger : green,
+          ),
+        ],
+        if (q.realHourCents != null)
+          ValueRow('Por hora trabalhada', moneyCents(q.realHourCents!)),
         const SizedBox(height: 10),
         const Text(
           'Nada desta parte sai no PDF. A sobra é antes de imposto e do valor das suas horas.',

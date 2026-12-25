@@ -196,6 +196,8 @@ class Quote {
     this.notes = '',
     this.validityDays = 15,
     this.otherCostsCents = 0,
+    this.realCostCents,
+    this.realHours,
     this.showCard = true,
     DateTime? date,
     List<QuoteLine>? lines,
@@ -210,6 +212,10 @@ class Quote {
 
   /// Combustível, ajudante, parceiro técnico: só para uso interno.
   int otherCostsCents;
+
+  /// Preenchidos depois do serviço: tudo o que foi gasto e as horas de obra.
+  int? realCostCents;
+  double? realHours;
   bool showCard;
   DateTime date;
   final List<QuoteLine> lines;
@@ -225,6 +231,12 @@ class Quote {
 
   /// O que sobra depois do material e dos outros custos informados.
   int get marginCents => totalCents - knownCostCents - otherCostsCents;
+  int? get realMarginCents =>
+      realCostCents == null ? null : totalCents - realCostCents!;
+  int? get realHourCents =>
+      realMarginCents == null || realHours == null || realHours! <= 0
+      ? null
+      : (realMarginCents! / realHours!).round();
   bool get isBlank =>
       lines.isEmpty &&
       clientId == null &&
@@ -243,6 +255,8 @@ class Quote {
     notes: _s(m['notes']),
     validityDays: _i(m['validityDays'], 15),
     otherCostsCents: _i(m['otherCosts']),
+    realCostCents: _in(m['realCost']),
+    realHours: _dn(m['realHours']),
     showCard: m['showCard'] != false,
     date: _date(m['date']),
     lines: [for (final l in jsonMaps(m['lines'])) QuoteLine.fromJson(l)],
@@ -257,6 +271,8 @@ class Quote {
     'notes': notes,
     'validityDays': validityDays,
     'otherCosts': otherCostsCents,
+    'realCost': realCostCents,
+    'realHours': realHours,
     'showCard': showCard,
     'date': date.toUtc().toIso8601String(),
     'lines': [for (final l in lines) l.toJson()],

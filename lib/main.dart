@@ -8,6 +8,9 @@ export 'catalog.dart' show qdcCatalog;
 import 'budget/models.dart';
 import 'budget/page.dart';
 import 'client/page.dart';
+import 'cloud/api.dart';
+import 'cloud/panel.dart';
+import 'cloud/sync.dart';
 import 'data/app_data.dart';
 import 'data/store.dart';
 import 'guide/page.dart';
@@ -672,6 +675,7 @@ class _Loader extends StatefulWidget {
 
 class _LoaderState extends State<_Loader> {
   AppData? _data;
+  CloudSync? _cloud;
   bool _failed = false;
 
   @override
@@ -684,7 +688,14 @@ class _LoaderState extends State<_Loader> {
     setState(() => _failed = false);
     try {
       final data = await AppData.open(await openDeviceStore());
-      if (mounted) setState(() => _data = data);
+      final api = CloudApi.fromEnvironment();
+      final cloud = api == null ? null : CloudSync(data, api);
+      await cloud?.open();
+      if (!mounted) return;
+      setState(() {
+        _cloud = cloud;
+        _data = data;
+      });
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
@@ -692,7 +703,7 @@ class _LoaderState extends State<_Loader> {
 
   @override
   Widget build(BuildContext context) => _data != null
-      ? MsEletricaApp(data: _data)
+      ? MsEletricaApp(data: _data, cloud: _cloud)
       : MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: techTheme(),
@@ -727,10 +738,14 @@ class MsEletricaApp extends StatefulWidget {
     super.key,
     this.splashDuration = const Duration(milliseconds: 1800),
     this.data,
+    this.cloud,
   });
 
   /// Sem dados informados, o app funciona só em memória (testes).
   final AppData? data;
+
+  /// Nulo quando o app foi compilado sem o endereço da nuvem.
+  final CloudSync? cloud;
 
   final Duration splashDuration;
 
@@ -764,7 +779,11 @@ class _MsEletricaAppState extends State<MsEletricaApp> {
         duration: const Duration(milliseconds: 260),
         child: _showStartup
             ? const StartupSplash(key: ValueKey('startup-splash'))
-            : HomePage(key: const ValueKey('app-home'), data: _data),
+            : HomePage(
+                key: const ValueKey('app-home'),
+                data: _data,
+                cloud: widget.cloud,
+              ),
       ),
     );
   }
@@ -874,8 +893,9 @@ class StartupSplash extends StatelessWidget {
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.data});
+  const HomePage({super.key, required this.data, this.cloud});
   final AppData data;
+  final CloudSync? cloud;
   @override
   State<HomePage> createState() => _HomePageState();
 }
@@ -926,9 +946,12 @@ class _HomePageState extends State<HomePage>
     }
     // Sair do app não pode perder o que acabou de ser digitado.
     _lifecycle = AppLifecycleListener(
-      onHide: _data.flush,
+      onHide: _leave,
       onPause: _data.flush,
+      onShow: widget.cloud?.resume,
     );
+    widget.cloud?.guards.add(_onTop);
+    widget.cloud?.resume();
     if (_data.loadWarning != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -946,6 +969,19 @@ class _HomePageState extends State<HomePage>
           ),
         );
       });
+    }
+  }
+
+  /// Com outra tela aberta por cima, ela pode estar mexendo num registro: a
+  /// nuvem espera para não trocar os dados no meio.
+  bool _onTop() => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
+
+  Future<void> _leave() async {
+    await _data.flush();
+    await widget.cloud?.sync();
+    // Enquanto sincronizava, a pessoa pode ter voltado.
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      widget.cloud?.pause();
     }
   }
 
@@ -1011,6 +1047,8 @@ class _HomePageState extends State<HomePage>
   @override
   void dispose() {
     _lifecycle.dispose();
+    widget.cloud?.guards.remove(_onTop);
+    widget.cloud?.pause();
     _data.flush();
     _qdcDesign.removeListener(_qdcChanged);
     _qdcDesign.dispose();
@@ -2027,8 +2065,11 @@ class _HomePageState extends State<HomePage>
   void _openSettings() => Navigator.push<void>(
     context,
     MaterialPageRoute(
-      builder: (_) =>
-          SettingsPage(data: _data, onRestored: () => setState(_restore)),
+      builder: (_) => SettingsPage(
+        data: _data,
+        cloud: widget.cloud,
+        onRestored: () => setState(_restore),
+      ),
     ),
   );
 
@@ -2074,7 +2115,11 @@ class _HomePageState extends State<HomePage>
           ],
         ),
         actions: [
-          _SaveBadge(data: _data),
+          _SaveBadge(
+            data: _data,
+            cloud: widget.cloud,
+            onSettings: _openSettings,
+          ),
           IconButton(
             key: const ValueKey('settings'),
             tooltip: 'Ajustes e backup',
@@ -3517,13 +3562,36 @@ class _HomePageState extends State<HomePage>
 
 /// Mostra se está tudo salvo. Só chama atenção quando há problema.
 class _SaveBadge extends StatelessWidget {
-  const _SaveBadge({required this.data});
+  const _SaveBadge({required this.data, this.cloud, required this.onSettings});
   final AppData data;
+  final CloudSync? cloud;
+  final VoidCallback onSettings;
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: data.state,
-    builder: (context, state, _) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([data.state, cloud]),
+    builder: (context, _) {
+      final state = data.state.value, c = cloud;
       final (icon, color, text) = switch (state) {
+        SaveState.saved when c != null && c.notices.isNotEmpty => (
+          Icons.cloud_outlined,
+          yellow,
+          c.notices.first,
+        ),
+        SaveState.saved || SaveState.saving when c != null => (
+          switch (c.status) {
+            CloudStatus.synced => Icons.cloud_done_outlined,
+            CloudStatus.signedOut ||
+            CloudStatus.offline => Icons.cloud_off_outlined,
+            CloudStatus.failed => Icons.error_outline,
+            _ => Icons.cloud_sync_outlined,
+          },
+          switch (c.status) {
+            CloudStatus.synced => green,
+            CloudStatus.signedOut || CloudStatus.failed => yellow,
+            _ => muted,
+          },
+          cloudStatusText(c),
+        ),
         SaveState.saved => (
           Icons.save_outlined,
           green,
@@ -3546,6 +3614,10 @@ class _SaveBadge extends StatelessWidget {
         tooltip: text,
         onPressed: () {
           if (state == SaveState.failed) data.flush();
+          if (c != null && (!c.signedIn || c.notices.isNotEmpty)) {
+            return onSettings();
+          }
+          c?.sync(force: true);
           notify(context, text);
         },
         icon: Icon(icon, color: color, size: 21),
