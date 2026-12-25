@@ -190,6 +190,23 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('apagar item do cadastro pede confirmação', (t) async {
+    await phone(t, width: 360);
+    final data = await openApp(t);
+    await openTab(t, 'Itens');
+    await tapKey(t, 'new-saved-item');
+    await t.enterText(find.byKey(const ValueKey('item-name')), 'Cabo');
+    await t.enterText(find.byKey(const ValueKey('item-cost')), '10');
+    await tapKey(t, 'item-save');
+    final id = data.items.single.id;
+    await tapKey(t, 'delete-$id');
+    expect(data.items, hasLength(1), reason: 'ainda não confirmou');
+    await t.tap(find.widgetWithText(FilledButton, 'Apagar item'));
+    await t.pumpAndSettle();
+    expect(data.items, isEmpty);
+    expect(find.byKey(ValueKey('saved-$id')), findsNothing);
+  });
+
   testWidgets('cliente muda de situação e continua salvo', (t) async {
     await phone(t);
     final store = MemoryStore();
