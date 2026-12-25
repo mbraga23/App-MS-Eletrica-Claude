@@ -33,13 +33,14 @@ O identificador interno `br.com.mseletrica.eletrodimensiona2` e a porta 28418 v�
 - Apagar esconde o registro na nuvem, e cada alteração guarda a versão anterior em `interno.historico`.
 - O esquema `analise` traz clientes e orçamentos prontos para consulta em SQL. Ele e o histórico não são expostos na internet.
 
-### Claude
+### Claude, ChatGPT e Antigravity
 
-Servidor MCP para o Claude consultar, cadastrar, alterar e apagar o que está na nuvem, em nome do dono da conta.
+Servidor MCP para uma IA consultar, cadastrar, alterar e apagar o que está na nuvem, em nome do dono da conta.
 
-- `nuvem/002_claude.sql`: tudo o que o Claude altera ou apaga guarda a versão anterior, que ele mesmo sabe trazer de volta.
+- `nuvem/002_claude.sql`: tudo o que a IA altera ou apaga guarda a versão anterior, que ela mesma sabe trazer de volta.
+- `nuvem/003_outras_ias.sql`: o histórico diz qual IA mexeu.
 - `nuvem/mcp/`: a função do Supabase (`mcp`, com `verify_jwt` desligado, porque ela mesma confere o acesso).
-- `nuvem/autorizar.html`: a tela de autorização, em `http://127.0.0.1:28418/oauth/consent`. Precisa do app aberto neste computador e só aceita devolver o acesso ao Claude.
+- `nuvem/autorizar.html`: a tela de autorização, em `http://127.0.0.1:28418/oauth/consent`. Precisa do app aberto neste computador e só aceita devolver o acesso a esses três.
 
 No painel do Supabase, em Authentication: ligar o OAuth Server e o registro dinâmico de clientes, com Site URL `http://127.0.0.1:28418` e caminho de autorização `/oauth/consent`. No Claude, adicionar um conector personalizado com o endereço `https://<projeto>.supabase.co/functions/v1/mcp`.
 

@@ -52,7 +52,7 @@
       <li>mudar os Ajustes, como taxas e acréscimos.</li>
     </ul>
     <p>O que ele alterar ou apagar guarda a versão anterior.</p>
-    <p><strong>Só autorize se foi você que começou a conexão agora, no seu Claude.</strong> Se chegou aqui por um link que alguém mandou, não autorize.</p>
+    <p><strong>Só autorize se foi você que começou a conexão agora, nesse programa.</strong> Se chegou aqui por um link que alguém mandou, não autorize.</p>
     <button id="yes">Autorizar</button>
     <button id="no" class="second">Não autorizar</button>
   </section>
@@ -62,15 +62,19 @@
 </main>
 <script>
 (async () => {
-  // Só o Claude pode receber a autorização, mesmo que outro programa peça.
-  const allowed = ['claude.ai', 'claude.com'];
+  // Só estes endereços podem receber a autorização, mesmo que outro programa peça.
+  const allowed = [
+    ['Claude', /^https:\/\/claude\.(ai|com)\//],
+    ['ChatGPT', /^https:\/\/chatgpt\.com\/connector(\/oauth\/|_platform_oauth_redirect(\?|$))/],
+    ['Antigravity', /^https:\/\/antigravity\.google\/oauth-callback(\?|$)/],
+  ];
   const $ = (id) => document.getElementById(id);
   const show = (id) => { for (const s of document.querySelectorAll('main > section, main > form')) s.hidden = s.id !== id; };
   const stop = (title, text) => { $('stop-title').textContent = title; $('stop-text').textContent = text; $('error').textContent = ''; show('stop'); };
-  const trusted = (url) => { try { const u = new URL(url); return u.protocol === 'https:' && allowed.includes(u.hostname); } catch { return false; } };
+  const appOf = (url) => { try { const { href } = new URL(url); return allowed.find(([, address]) => address.test(href))?.[0]; } catch { return undefined; } };
 
   const request = new URLSearchParams(location.search).get('authorization_id');
-  if (!request) return stop('Nada para autorizar', 'Comece pelo Claude: em Configurações, Conectores, conecte a MS Elétrica.');
+  if (!request) return stop('Nada para autorizar', 'Comece pelo Claude, pelo ChatGPT ou pelo Antigravity: adicione lá a MS Elétrica e peça para conectar.');
   let config, access;
   try {
     const r = await fetch('/oauth/config.json');
@@ -90,12 +94,12 @@
   };
   const failure = (e) => {
     $('error').textContent = e.code === 'invalid_credentials' ? 'E-mail ou senha não conferem.'
-      : e.status ? 'O pedido não foi aceito. Ele pode ter vencido: volte ao Claude e conecte de novo.'
+      : e.status ? 'O pedido não foi aceito. Ele pode ter vencido: volte ao programa e conecte de novo.'
       : 'Sem conexão com a nuvem. Confira a internet.';
   };
   const busy = (on) => { for (const b of document.querySelectorAll('button')) b.disabled = on; };
   const leave = (url) => {
-    if (!trusted(url)) return stop('Endereço não reconhecido', 'O pedido não veio do Claude, então não continuei. Nenhum acesso foi liberado por esta tela.');
+    if (!appOf(url)) return stop('Endereço não reconhecido', 'O pedido não veio de um programa liberado, então não continuei. Nenhum acesso foi liberado por esta tela.');
     location.assign(url);
   };
   const decide = async (action) => {
@@ -115,9 +119,9 @@
       $('password').value = '';
       const d = await call('GET', '/oauth/authorizations/' + encodeURIComponent(request));
       if (d.redirect_url && !d.authorization_id) leave(d.redirect_url);
-      else if (!trusted(d.redirect_uri)) stop('Pedido recusado', 'Só o Claude pode ser autorizado por aqui, e este pedido é de outro endereço. Nenhum acesso foi liberado.');
+      else if (!appOf(d.redirect_uri)) stop('Pedido recusado', 'Só Claude, ChatGPT e Antigravity podem ser autorizados por aqui, e este pedido é de outro endereço. Nenhum acesso foi liberado.');
       else {
-        $('client').textContent = d.client?.name || 'O Claude';
+        $('client').textContent = appOf(d.redirect_uri);
         $('host').textContent = new URL(d.redirect_uri).hostname;
         show('ask');
       }
