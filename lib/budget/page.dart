@@ -38,25 +38,30 @@ class _BudgetPageState extends State<BudgetPage>
 
   Future<void> _edit({QuoteLine? line, ItemKind? kind}) async {
     final target = quote;
-    final result = await Navigator.push<ItemResult>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ItemFormPage(
-          settings: data.settings,
-          line: line,
-          initialKind: kind ?? ItemKind.material,
+    while (true) {
+      final result = await Navigator.push<ItemResult>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ItemFormPage(
+            settings: data.settings,
+            line: line,
+            initialKind: kind ?? ItemKind.material,
+          ),
         ),
-      ),
-    );
-    if (result == null) return;
-    final index = target.lines.indexWhere((l) => l.id == result.line.id);
-    if (index >= 0) {
-      target.lines[index] = result.line;
-    } else {
-      target.lines.add(result.line);
+      );
+      if (result == null) return;
+      final index = target.lines.indexWhere((l) => l.id == result.line.id);
+      if (index >= 0) {
+        target.lines[index] = result.line;
+      } else {
+        target.lines.add(result.line);
+      }
+      if (result.remember) data.saveItem(result.line);
+      data.touch();
+      if (!result.another || !mounted) return;
+      notify(context, '“${result.line.name}” entrou no orçamento.');
+      kind = result.line.kind;
     }
-    if (result.remember) data.saveItem(result.line);
-    data.touch();
   }
 
   Future<void> _pick([ItemKind? kind]) async {
@@ -410,18 +415,17 @@ class _BudgetPageState extends State<BudgetPage>
           ),
         for (final l in lines) _line(l),
         const SizedBox(height: 6),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            key: ValueKey('pick-${kind.name}'),
-            onPressed: () => _pick(kind),
-            icon: const Icon(Icons.checklist, size: 19),
-            label: Text(
-              kind == ItemKind.material
-                  ? 'Escolher material'
-                  : 'Escolher mão de obra',
-            ),
-          ),
+        OutlinedButton.icon(
+          key: ValueKey('add-${kind.name}'),
+          onPressed: () => _edit(kind: kind),
+          icon: const Icon(Icons.add, size: 19),
+          label: Text('Adicionar ${kind.label.toLowerCase()}'),
+        ),
+        TextButton.icon(
+          key: ValueKey('pick-${kind.name}'),
+          onPressed: () => _pick(kind),
+          icon: const Icon(Icons.checklist, size: 19),
+          label: const Text('Escolher do cadastro'),
         ),
       ],
     );

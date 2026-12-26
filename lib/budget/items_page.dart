@@ -23,6 +23,9 @@ Future<List<SavedItem>> editSavedItem(
           catalogOnly: true,
           line: item == null ? null : lineFrom(item),
           initialKind: kind,
+          onDelete: item == null
+              ? null
+              : () => deleteSavedItem(context, data, item),
         ),
       ),
     );
@@ -33,6 +36,26 @@ Future<List<SavedItem>> editSavedItem(
     notify(context, '“${saved.name}” salvo.');
     kind = saved.kind;
   }
+}
+
+/// Pede confirmação e tira do cadastro. Devolve se apagou.
+Future<bool> deleteSavedItem(
+  BuildContext context,
+  AppData data,
+  SavedItem item,
+) async {
+  final ok = await confirm(
+    context,
+    title: 'Apagar item?',
+    message:
+        '“${item.name}” sai do cadastro. Os orçamentos que já usam esse item não mudam.',
+    action: 'Apagar item',
+  );
+  if (!ok) return false;
+  // Pelo id: a sincronização pode ter trocado o objeto durante a pergunta.
+  data.items.removeWhere((i) => i.id == item.id);
+  data.touch();
+  return true;
 }
 
 List<SavedItem> _filtered(AppData data, String query, ItemKind? kind) {
@@ -139,19 +162,6 @@ class _ItemsPageState extends State<ItemsPage>
     }
   }
 
-  Future<void> _delete(SavedItem item) async {
-    final ok = await confirm(
-      context,
-      title: 'Apagar item?',
-      message:
-          '“${item.name}” sai do cadastro. Os orçamentos que já usam esse item não mudam.',
-      action: 'Apagar item',
-    );
-    if (!ok) return;
-    data.items.remove(item);
-    data.touch();
-  }
-
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -215,7 +225,7 @@ class _ItemsPageState extends State<ItemsPage>
                   trailing: IconButton(
                     key: ValueKey('delete-${i.id}'),
                     tooltip: 'Apagar item',
-                    onPressed: () => _delete(i),
+                    onPressed: () => deleteSavedItem(context, data, i),
                     icon: const Icon(Icons.delete_outline),
                   ),
                   onTap: () => _edit(i),

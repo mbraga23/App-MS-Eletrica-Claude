@@ -199,12 +199,83 @@ void main() {
     await t.enterText(find.byKey(const ValueKey('item-cost')), '10');
     await tapKey(t, 'item-save');
     final id = data.items.single.id;
+    await tapKey(t, 'saved-$id');
+    await tapKey(t, 'item-delete');
+    await t.tap(find.text('Cancelar'));
+    await t.pumpAndSettle();
+    expect(find.text('Editar item salvo'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
     await tapKey(t, 'delete-$id');
     expect(data.items, hasLength(1), reason: 'ainda não confirmou');
     await t.tap(find.widgetWithText(FilledButton, 'Apagar item'));
     await t.pumpAndSettle();
     expect(data.items, isEmpty);
     expect(find.byKey(ValueKey('saved-$id')), findsNothing);
+
+    data.saveItem(QuoteLine(kind: ItemKind.material, name: 'DR'));
+    await t.pumpAndSettle();
+    await tapKey(t, 'saved-${data.items.single.id}');
+    await tapKey(t, 'item-delete');
+    await tapKey(t, 'confirm-action');
+    expect(data.items, isEmpty);
+    expect(find.text('Editar item salvo'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('mão de obra entra direto no orçamento, uma linha por cômodo', (
+    t,
+  ) async {
+    await phone(t, width: 320);
+    final data = await openApp(t);
+    await openTab(t, 'Orçamento');
+    Future<void> fill(String name, String price) async {
+      await t.enterText(find.byKey(const ValueKey('item-name')), name);
+      await t.enterText(find.byKey(const ValueKey('item-price')), price);
+      await t.pumpAndSettle();
+    }
+
+    await tapKey(t, 'add-service');
+    expect(find.text('Adicionar mão de obra'), findsWidgets);
+    expect(find.byKey(const ValueKey('item-percent')), findsNothing);
+    await fill('Quarto', '200');
+    await tapKey(t, 'item-save-another');
+    await fill('Sala', '150');
+    await tapKey(t, 'item-save-another');
+    await fill('Quadro', '400,50');
+    await tapKey(t, 'item-save');
+    expect(
+      [for (final l in data.quote.of(ItemKind.service)) l.name],
+      ['Quarto', 'Sala', 'Quadro'],
+    );
+    expect(data.quote.sum(ItemKind.service), 75050);
+    expect(data.quote.sum(ItemKind.material), 0);
+    expect(data.items, isEmpty, reason: 'só deste orçamento');
+
+    await tapKey(t, 'line-${data.quote.lines.first.id}');
+    expect(find.text('Editar mão de obra'), findsOneWidget);
+    await fill('Quarto', '250');
+    await tapKey(t, 'item-save');
+    expect(data.quote.totalCents, 80050);
+
+    // Quem quiser reaproveitar liga a chave.
+    await tapKey(t, 'add-service');
+    await fill('Instalar DPS', '90');
+    await tapKey(t, 'item-remember');
+    await tapKey(t, 'item-save');
+    expect(data.items.single.kind, ItemKind.service);
+
+    // Material também entra direto, e esse fica guardado.
+    await t.dragUntilVisible(
+      find.byKey(const ValueKey('add-material')),
+      find.byType(ListView).last,
+      const Offset(0, 200),
+    );
+    await tapKey(t, 'add-material');
+    await fill('Fita isolante', '8');
+    await tapKey(t, 'item-save');
+    expect(data.items, hasLength(2));
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('cliente muda de situação e continua salvo', (t) async {

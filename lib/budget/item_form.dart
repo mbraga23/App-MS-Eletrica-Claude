@@ -11,11 +11,15 @@ class ItemFormPage extends StatefulWidget {
     this.line,
     this.catalogOnly = false,
     this.initialKind = ItemKind.material,
+    this.onDelete,
   });
   final Settings settings;
   final QuoteLine? line;
   final bool catalogOnly;
   final ItemKind initialKind;
+
+  /// Apaga o item do cadastro. Devolve false se a pessoa desistir.
+  final Future<bool> Function()? onDelete;
   @override
   State<ItemFormPage> createState() => _ItemFormPageState();
 }
@@ -30,7 +34,9 @@ class _ItemFormPageState extends State<ItemFormPage> {
   late ItemKind _kind;
   late final TextEditingController _name, _unit, _qty, _cost, _percent;
   late final TextEditingController _price, _note;
-  bool _remember = true;
+
+  /// Material costuma repetir; mão de obra é combinada a cada orçamento.
+  bool _remember = true, _choseRemember = false;
 
   /// Vale o que foi digitado por último: com a porcentagem, o preço acompanha o
   /// custo; com o preço, é a porcentagem que acompanha.
@@ -64,7 +70,7 @@ class _ItemFormPageState extends State<ItemFormPage> {
     _byPercent =
         price == 0 ||
         percent != null && Settings.withRate(cost, percent) == price;
-    _remember = l == null;
+    _remember = l == null && _kind == ItemKind.material;
     if (price == 0) _follow();
   }
 
@@ -141,8 +147,20 @@ class _ItemFormPageState extends State<ItemFormPage> {
         title: Text(
           widget.catalogOnly
               ? (widget.line == null ? 'Cadastrar item' : 'Editar item salvo')
-              : (widget.line == null ? 'Adicionar item' : 'Editar item'),
+              : '${widget.line == null ? 'Adicionar' : 'Editar'} ${_kind.label.toLowerCase()}',
         ),
+        actions: [
+          if (widget.onDelete != null)
+            IconButton(
+              key: const ValueKey('item-delete'),
+              tooltip: 'Apagar item',
+              onPressed: () async {
+                final navigator = Navigator.of(context);
+                if (await widget.onDelete!()) navigator.pop();
+              },
+              icon: const Icon(Icons.delete_outline),
+            ),
+        ],
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
@@ -168,11 +186,15 @@ class _ItemFormPageState extends State<ItemFormPage> {
                   ),
                 ),
               ),
-              if (widget.catalogOnly && widget.line == null)
+              if (widget.line == null)
                 TextButton(
                   key: const ValueKey('item-save-another'),
                   onPressed: () => _save(another: true),
-                  child: const Text('Salvar e cadastrar outro'),
+                  child: Text(
+                    widget.catalogOnly
+                        ? 'Salvar e cadastrar outro'
+                        : 'Salvar e adicionar mais',
+                  ),
                 ),
             ],
           ),
@@ -195,6 +217,9 @@ class _ItemFormPageState extends State<ItemFormPage> {
                   showSelectedIcon: false,
                   onSelectionChanged: (s) => setState(() {
                     _kind = s.first;
+                    if (widget.line == null && !_choseRemember) {
+                      _remember = _kind == ItemKind.material;
+                    }
                     if (['un.', 'serv.'].contains(_unit.text)) {
                       _unit.text = _kind == ItemKind.service ? 'serv.' : 'un.';
                     }
@@ -207,8 +232,11 @@ class _ItemFormPageState extends State<ItemFormPage> {
                   controller: _name,
                   maxLength: 180,
                   textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Descrição',
+                    helperText: material
+                        ? null
+                        : 'Ex.: Quarto: tomadas e iluminação',
                     counterText: '',
                   ),
                   validator: (v) => v == null || v.trim().isEmpty
@@ -369,7 +397,10 @@ class _ItemFormPageState extends State<ItemFormPage> {
                       style: TextStyle(color: muted),
                     ),
                     value: _remember,
-                    onChanged: (v) => setState(() => _remember = v),
+                    onChanged: (v) => setState(() {
+                      _remember = v;
+                      _choseRemember = true;
+                    }),
                   ),
               ],
             ),
