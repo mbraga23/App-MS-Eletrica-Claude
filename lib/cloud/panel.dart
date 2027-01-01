@@ -67,21 +67,30 @@ class _CloudPanelState extends State<CloudPanel> {
   }
 
   Future<void> _signOut() async {
+    // No site o navegador é limpo: tenta mandar antes o que falta.
+    if (cloud.site) await cloud.sync(force: true);
+    final lose = cloud.site && cloud.pending;
+    if (!mounted) return;
     final ok = await confirm(
       context,
       title: 'Sair da conta?',
-      message:
-          'Os dados continuam neste aparelho, mas param de sincronizar até você entrar de novo.',
-      action: 'Sair',
-      destructive: false,
+      message: lose
+          ? 'Ainda há mudanças que não chegaram à nuvem. Se sair agora, elas se perdem. Confira a internet e sincronize antes.'
+          : cloud.site
+          ? 'Este navegador fica limpo. Clientes, itens, orçamentos e conferências continuam na nuvem. O dimensionamento e o quadro abertos não vão para lá: gere o PDF antes, se precisar deles.'
+          : 'Os dados continuam neste aparelho, mas param de sincronizar até você entrar de novo.',
+      action: lose ? 'Sair e perder as mudanças' : 'Sair',
+      destructive: lose,
     );
     if (ok) await cloud.signOut();
   }
 
   List<Widget> _form() => [
-    const Text(
-      'Entre para ver os mesmos clientes, orçamentos e conferências no celular e no PC. Sem internet, o app continua funcionando.',
-      style: TextStyle(color: muted, height: 1.4),
+    Text(
+      cloud.site
+          ? 'Entre com a mesma conta do celular. Em computador que não é seu, saia da conta ao terminar.'
+          : 'Entre para ver os mesmos clientes, orçamentos e conferências no celular e no PC. Sem internet, o app continua funcionando.',
+      style: const TextStyle(color: muted, height: 1.4),
     ),
     const SizedBox(height: 12),
     if (cloud.message != null) Notice(cloud.message!),
@@ -189,9 +198,99 @@ class _CloudPanelState extends State<CloudPanel> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: cloud,
     builder: (context, _) => TechPanel(
-      title: 'Nuvem',
+      title: cloud.site && !cloud.signedIn ? 'Entrar' : 'Nuvem',
       icon: Icons.cloud_outlined,
       children: cloud.signedIn ? _account() : _form(),
     ),
   );
+}
+
+/// Porta do site: só a entrada, sem nenhum dado, até a conta abrir.
+class SiteGate extends StatefulWidget {
+  const SiteGate({super.key, required this.cloud});
+  final CloudSync cloud;
+  @override
+  State<SiteGate> createState() => _SiteGateState();
+}
+
+class _SiteGateState extends State<SiteGate> {
+  CloudSync get cloud => widget.cloud;
+
+  @override
+  void initState() {
+    super.initState();
+    // Já tinha entrado, mas os dados ainda não chegaram a este navegador.
+    if (cloud.signedIn) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => cloud.sync(force: true),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: navy,
+    body: CustomPaint(
+      painter: const CircuitPainter(opacity: .38),
+      child: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Image.asset(
+                    'assets/ms-logo.webp',
+                    height: 190,
+                    semanticLabel: 'MS Elétrica & Tech',
+                  ),
+                  ListenableBuilder(
+                    listenable: cloud,
+                    builder: (context, _) =>
+                        cloud.signedIn ? _loading() : CloudPanel(cloud: cloud),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _loading() {
+    final busy = {
+      CloudStatus.waiting,
+      CloudStatus.syncing,
+    }.contains(cloud.status);
+    return TechPanel(
+      title: busy ? 'Trazendo seus dados' : 'Não consegui trazer seus dados',
+      icon: Icons.cloud_download_outlined,
+      children: [
+        if (busy)
+          const LinearProgressIndicator()
+        else ...[
+          Text(
+            cloud.status == CloudStatus.offline
+                ? 'Sem conexão com a nuvem. Confira a internet.'
+                : cloud.message ?? 'Tente de novo.',
+            style: const TextStyle(color: muted, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const ValueKey('gate-retry'),
+            onPressed: () => cloud.sync(force: true),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Tentar de novo'),
+          ),
+          TextButton(
+            onPressed: cloud.signOut,
+            child: const Text('Sair da conta'),
+          ),
+        ],
+      ],
+    );
+  }
 }

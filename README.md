@@ -2,7 +2,7 @@
 
 Aplicativo em Flutter para Android e navegador local da **MS Elétrica & Tech**. Reúne o dimensionamento preliminar de circuitos, a montagem visual do quadro de distribuição, a conferência de Wallbox e os orçamentos em PDF.
 
-**Versão 2.3.1** · Idioma português do Brasil · Valores em reais
+**Versão 2.4.0** · Idioma português do Brasil · Valores em reais
 
 | Início | Clientes | Orçamento | Wallbox | QDC |
 | --- | --- | --- | --- | --- |
@@ -78,6 +78,10 @@ Sem as duas últimas linhas, o app funciona só no aparelho. Use a chave public�
 
 O atalho do Windows e `tool/android.ps1` usam o arquivo quando ele existe. Em outros casos, acrescente `--dart-define-from-file=config.local.json` ao comando de compilação.
 
+### Site
+
+`node tool/site.mjs` gera em `build/site` a versão para hospedagem estática (Cloudflare Pages), com os cabeçalhos de segurança em `_headers`. O comando não publica nada. Essa versão é pública, então leva só o endereço e a chave publicável da nuvem, nunca os percentuais. Ela abre apenas a tela de entrada, mostra os dados depois do login e limpa o navegador ao sair da conta. A tela que autoriza assistentes (`/oauth/consent`) continua só no programa do PC.
+
 ## Android
 
 ```sh
@@ -93,7 +97,7 @@ Em pastas do Windows que contêm o caractere `&`, os scripts do Gradle podem int
 .\tool\android.ps1
 ```
 
-O script compila em uma pasta temporária e copia o APK para `output/MS-Eletrica-2.3.1.apk`. A saída mostra o diretório temporário utilizado.
+O script compila em uma pasta temporária e copia o APK para `output/MS-Eletrica-2.4.0.apk`. A saída mostra o diretório temporário utilizado.
 
 ## Verificação
 

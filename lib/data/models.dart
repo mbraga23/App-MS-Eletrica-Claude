@@ -298,9 +298,12 @@ class Settings {
   /// Percentuais internos ficam fora do código: vêm de config.local.json na
   /// compilação ou são preenchidos em Ajustes.
   static const _markup = int.fromEnvironment('MS_MARKUP');
-  static const travelPercent = int.fromEnvironment('MS_TRAVEL');
+  static const _travel = int.fromEnvironment('MS_TRAVEL');
   double markup = _markup + 0.0, debit = 1.5, credit = 6;
   int installments = 10, validityDays = 15;
+
+  /// Estimativa de deslocamento, em % da mão de obra. Nulo: nunca informada.
+  double? travel = _travel == 0 ? null : _travel + 0.0;
 
   /// Taxa que a maquininha cobra de verdade no crédito, se informada.
   double? realCreditFee;
@@ -334,7 +337,8 @@ class Settings {
       ..credit = _d(m['credit'], d.credit)
       ..installments = _i(m['installments'], d.installments).clamp(1, 24)
       ..validityDays = _i(m['validityDays'], d.validityDays).clamp(1, 365)
-      ..realCreditFee = _dn(m['realCreditFee']);
+      ..realCreditFee = _dn(m['realCreditFee'])
+      ..travel = _dn(m['travel']) ?? d.travel;
   }
   Map<String, dynamic> toJson() => {
     'company': company,
@@ -353,5 +357,7 @@ class Settings {
     'installments': installments,
     'validityDays': validityDays,
     'realCreditFee': realCreditFee,
+    // Sem valor, não vai: apagaria o que outro aparelho já informou.
+    'travel': ?travel,
   };
 }

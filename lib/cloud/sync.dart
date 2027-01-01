@@ -19,9 +19,12 @@ class _Known {
 /// Mantém este aparelho e a nuvem iguais. O aparelho é sempre a cópia de
 /// trabalho: sem internet nada para, e o envio acontece quando ela volta.
 class CloudSync extends ChangeNotifier {
-  CloudSync(this.data, this.api);
+  CloudSync(this.data, this.api, {this.site = false});
   final AppData data;
   final CloudApi api;
+
+  /// No site, nada aparece sem entrar na conta e nada fica depois de sair.
+  final bool site;
   LocalStore get _store => data.store;
 
   static const _sessionKey = 'nuvem-sessao.json', _stateKey = 'nuvem.json';
@@ -52,6 +55,16 @@ class CloudSync extends ChangeNotifier {
   bool _applying = false, _disposed = false, _active = false;
 
   bool get signedIn => _session != null;
+
+  /// Falso enquanto o site deve mostrar só a tela de entrada. Antes da primeira
+  /// sincronização o app pareceria vazio, e a numeração recomeçaria do 1.
+  bool get unlocked => !site || signedIn && (_seq > 0 || lastSync != null);
+
+  /// Há algo neste navegador que a nuvem ainda não tem.
+  bool get pending =>
+      data.state.value != SaveState.saved ||
+      _changes(data.snapshot()).isNotEmpty ||
+      data.photoKeys.any((k) => !_photos.contains(k));
 
   Future<void> open() async {
     data.state.addListener(_saved);
@@ -105,13 +118,23 @@ class CloudSync extends ChangeNotifier {
     await sync(force: true);
   }
 
-  /// Sai da conta sem apagar nada deste aparelho.
+  /// Sai da conta. No aparelho os dados ficam; no site, o navegador é limpo.
   Future<void> signOut() async {
     final s = _session;
     _timer?.cancel();
     await _running;
     await _forget();
+    if (site) await _wipe();
     if (s != null) unawaited(api.signOut(s).then((_) {}, onError: (_) {}));
+  }
+
+  Future<void> _wipe() async {
+    await data.wipe();
+    lastSync = null;
+    email = '';
+    notices.clear();
+    await _loadState();
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> _keep(CloudSession s) async {
@@ -172,6 +195,11 @@ class CloudSync extends ChangeNotifier {
   Future<void> _run(bool force) async {
     _set(CloudStatus.syncing);
     try {
+      // Saiu da conta em outra aba: esta também fecha.
+      if (site && await _store.readText(_sessionKey) == null) {
+        await _forget();
+        return await _wipe();
+      }
       final done = await _records(force);
       if (done) await _syncPhotos();
       if (!signedIn) return;

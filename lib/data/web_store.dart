@@ -79,4 +79,7 @@ class _WebStore implements LocalStore {
 
   @override
   Future<void> delete(String key) => _write((s) => s.delete(key.toJS));
+
+  @override
+  Future<void> clear() => _write((s) => s.clear());
 }

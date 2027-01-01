@@ -208,6 +208,15 @@ class _SettingsPageState extends State<SettingsPage> {
                             'Opcional. Use a taxa do maior parcelamento e o app avisa quando o acréscimo não cobre.',
                       ),
                       _number(
+                        'Deslocamento (% da mão de obra)',
+                        s.travel,
+                        (v) => s.travel = v ?? 0,
+                        optional: true,
+                        max: 100,
+                        helper:
+                            'Opcional. É só uma estimativa para você, nunca aparece no PDF.',
+                      ),
+                      _number(
                         'Validade padrão (dias)',
                         s.validityDays.toDouble(),
                         (v) => s.validityDays = v!.round(),

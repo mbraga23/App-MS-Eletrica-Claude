@@ -496,6 +496,138 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  group('site', () {
+    Future<(AppData, MemoryStore, CloudSync)> openSite(
+      WidgetTester t, [
+      MemoryStore? used,
+    ]) async {
+      final store = used ?? MemoryStore();
+      final data = await AppData.open(store);
+      final cloud = CloudSync(
+        data,
+        CloudApi('https://nuvem.exemplo', 'chave', server.client),
+        site: true,
+      );
+      await cloud.open();
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(
+        MsEletricaApp(data: data, cloud: cloud, splashDuration: Duration.zero),
+      );
+      await t.pumpAndSettle();
+      return (data, store, cloud);
+    }
+
+    Future<void> enter(WidgetTester t, String password) async {
+      await t.enterText(
+        find.byKey(const ValueKey('cloud-email')),
+        'teste@exemplo.com',
+      );
+      await t.enterText(find.byKey(const ValueKey('cloud-password')), password);
+      await tapKey(t, 'cloud-sign-in');
+    }
+
+    testWidgets('só mostra o app depois de entrar e limpa tudo ao sair', (
+      t,
+    ) async {
+      await phone(t, width: 340);
+      server
+        ..put('cliente/c1', Client(id: 'c1', name: 'Da nuvem').toJson())
+        ..put('ajustes/ajustes', (Settings()..markup = 17).toJson());
+      var (data, store, cloud) = await openSite(t);
+      expect(find.byType(TabBar), findsNothing);
+      expect(find.byKey(const ValueKey('cloud-email')), findsOneWidget);
+      await enter(t, 'errada');
+      expect(find.text('E-mail ou senha não conferem.'), findsOneWidget);
+      expect(find.byType(TabBar), findsNothing);
+
+      await enter(t, 'certa');
+      expect(find.byType(TabBar), findsOneWidget);
+      expect(data.clients.single.name, 'Da nuvem');
+      expect(data.settings.markup, 17);
+
+      // Recarregar a página não pede a senha de novo.
+      (data, store, cloud) = await openSite(t, store);
+      expect(find.byType(TabBar), findsOneWidget);
+
+      data.quote.title = 'Serviço novo';
+      data.quote.lines.addAll(exampleLines());
+      data.touch();
+      await data.flush();
+      await t.pumpAndSettle();
+      await tapKey(t, 'settings');
+      await tapKey(t, 'cloud-sign-out');
+      expect(find.textContaining('navegador fica limpo'), findsOneWidget);
+      await tapKey(t, 'confirm-action');
+      await t.pumpAndSettle(const Duration(seconds: 1));
+      expect(find.byType(TabBar), findsNothing);
+      expect(find.byKey(const ValueKey('cloud-email')), findsOneWidget);
+      expect(data.clients, isEmpty);
+      expect(data.savedQuotes, isEmpty);
+      expect(store.texts, isEmpty);
+      expect(store.files, isEmpty);
+      expect(
+        server.rows.keys.where((k) => k.startsWith('orcamento/')),
+        hasLength(1),
+        reason: 'foi para a nuvem antes de limpar',
+      );
+      expect(server.rows['cliente/c1']!['excluido'], isFalse);
+
+      await enter(t, 'certa');
+      expect(data.savedQuotes.single.title, 'Serviço novo');
+      expect(server.rows['cliente/c1']!['excluido'], isFalse);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('sem internet, avisa antes de perder mudanças', (t) async {
+      await phone(t);
+      final (data, _, cloud) = await openSite(t);
+      await enter(t, 'certa');
+      server.offline = true;
+      data.clients.add(Client(name: 'Ainda não enviado'));
+      data.touch();
+      await data.flush();
+      await t.pumpAndSettle();
+      await tapKey(t, 'settings');
+      await tapKey(t, 'cloud-sign-out');
+      expect(find.text('Sair e perder as mudanças'), findsOneWidget);
+      await t.tap(find.text('Cancelar'));
+      await t.pumpAndSettle();
+      expect(data.clients, hasLength(1));
+      expect(cloud.signedIn, isTrue);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('sair em uma aba fecha a outra', (t) async {
+      await phone(t);
+      final store = MemoryStore();
+      final other = CloudSync(
+        await AppData.open(store),
+        CloudApi('https://nuvem.exemplo', 'chave', server.client),
+        site: true,
+      );
+      final (data, _, cloud) = await openSite(t, store);
+      server.put('cliente/c1', Client(id: 'c1', name: 'Da nuvem').toJson());
+      await enter(t, 'certa');
+      await tapKey(t, 'settings');
+      await other.open();
+      await other.signOut();
+      await cloud.sync(force: true);
+      await t.pumpAndSettle(const Duration(seconds: 1));
+      expect(find.byType(TabBar), findsNothing);
+      expect(find.byKey(const ValueKey('cloud-email')), findsOneWidget);
+      expect(data.clients, isEmpty);
+      expect(store.texts, isEmpty);
+      expect(server.rows['cliente/c1']!['excluido'], isFalse);
+      await t.pumpWidget(const SizedBox());
+    });
+  });
+
+  test('deslocamento sem valor não apaga o que outro aparelho informou', () {
+    final m = Settings().toJson();
+    expect(m.containsKey('travel'), isFalse);
+    expect(Settings.fromJson({...m, 'travel': 7}).toJson()['travel'], 7);
+  });
+
   testWidgets('campo aberto mostra o valor que veio da nuvem', (t) async {
     await phone(t);
     final data = AppData.memory();

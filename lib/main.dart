@@ -690,7 +690,9 @@ class _LoaderState extends State<_Loader> {
     try {
       final data = await AppData.open(await openDeviceStore());
       final api = CloudApi.fromEnvironment();
-      final cloud = api == null ? null : CloudSync(data, api);
+      final cloud = api == null
+          ? null
+          : CloudSync(data, api, site: const bool.fromEnvironment('MS_SITE'));
       await cloud?.open();
       if (!mounted) return;
       setState(() {
@@ -757,10 +759,28 @@ class MsEletricaApp extends StatefulWidget {
 class _MsEletricaAppState extends State<MsEletricaApp> {
   bool _showStartup = true;
   late final AppData _data = widget.data ?? AppData.memory();
+  final _navigator = GlobalKey<NavigatorState>();
+  bool _unlocked = true;
+
+  /// No site, sair da conta fecha tudo o que estiver aberto por cima.
+  void _checkLock() {
+    final now = widget.cloud!.unlocked;
+    if (now == _unlocked || !mounted) return;
+    if (!now) _navigator.currentState?.popUntil((r) => r.isFirst);
+    setState(() => _unlocked = now);
+  }
+
+  @override
+  void dispose() {
+    widget.cloud?.removeListener(_checkLock);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
+    _unlocked = widget.cloud?.unlocked ?? true;
+    widget.cloud?.addListener(_checkLock);
     if (widget.splashDuration == Duration.zero) {
       _showStartup = false;
       return;
@@ -775,11 +795,14 @@ class _MsEletricaAppState extends State<MsEletricaApp> {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'MS Elétrica',
+      navigatorKey: _navigator,
       theme: techTheme(),
       home: AnimatedSwitcher(
         duration: const Duration(milliseconds: 260),
         child: _showStartup
             ? const StartupSplash(key: ValueKey('startup-splash'))
+            : !_unlocked
+            ? SiteGate(key: const ValueKey('site-gate'), cloud: widget.cloud!)
             : HomePage(
                 key: const ValueKey('app-home'),
                 data: _data,

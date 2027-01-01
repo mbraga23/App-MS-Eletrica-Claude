@@ -498,8 +498,7 @@ class _BudgetPageState extends State<BudgetPage>
     final s = data.settings, total = q.totalCents;
     final missing = q.materialsWithoutCost;
     final margin = q.marginCents;
-    final travel = (q.sum(ItemKind.service) * Settings.travelPercent / 100)
-        .round();
+    final travel = (q.sum(ItemKind.service) * (s.travel ?? 0) / 100).round();
     final net = q.showCard ? s.creditNet(total) : null;
     return TechPanel(
       title: 'Só para você',
@@ -543,7 +542,7 @@ class _BudgetPageState extends State<BudgetPage>
             helperText: [
               'Combustível, ajudante, parceiro técnico.',
               if (travel > 0)
-                'Pela sua regra de ${Settings.travelPercent}%, o deslocamento seria ${moneyCents(travel)}.',
+                'Pela sua regra de ${quantityPt(s.travel!)}%, o deslocamento seria ${moneyCents(travel)}.',
             ].join(' '),
           ),
           validator: (v) => v!.trim().isNotEmpty && parseCents(v) == null

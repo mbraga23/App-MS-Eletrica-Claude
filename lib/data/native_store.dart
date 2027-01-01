@@ -45,4 +45,8 @@ class FileStore implements LocalStore {
     final f = _file(key);
     if (await f.exists()) await f.delete();
   }
+
+  /// No aparelho, sair da conta mantém os dados.
+  @override
+  Future<void> clear() => throw UnsupportedError('Só no site');
 }

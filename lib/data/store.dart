@@ -9,6 +9,9 @@ abstract interface class LocalStore {
   Future<Uint8List?> readBytes(String key);
   Future<void> writeBytes(String key, Uint8List value);
   Future<void> delete(String key);
+
+  /// Apaga tudo. Só o site usa, ao sair da conta.
+  Future<void> clear();
 }
 
 class MemoryStore implements LocalStore {
@@ -27,5 +30,11 @@ class MemoryStore implements LocalStore {
   Future<void> delete(String key) async {
     texts.remove(key);
     files.remove(key);
+  }
+
+  @override
+  Future<void> clear() async {
+    texts.clear();
+    files.clear();
   }
 }

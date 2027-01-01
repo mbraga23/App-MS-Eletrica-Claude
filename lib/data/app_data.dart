@@ -187,6 +187,20 @@ class AppData extends ChangeNotifier {
     }
   }
 
+  /// Esvazia este navegador. Só o site usa, ao sair da conta.
+  Future<void> wipe() async {
+    _dirty = false;
+    await flush();
+    _clear();
+    _revision = '';
+    await _store.clear();
+    _dirty = false;
+    _timer?.cancel();
+    state.value = SaveState.saved;
+    epoch++;
+    notifyListeners();
+  }
+
   // ---------------------------------------------------------------- clientes
 
   Client? client(String? id) {
